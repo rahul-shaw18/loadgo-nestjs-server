@@ -28,6 +28,7 @@ import { PendingTerminalService } from '../services/pending-terminal.service';
 import { TripAcceptanceCacheService } from '../services/trip-acceptance-cache.service';
 import { TripRequestTimeoutService } from '../services/trip-request-timeout.service';
 import { EVENTS } from '../../config/events.constant';
+import { SocketIdentityService } from '../auth/socket-identity.service';
 import {
   LOCATION_UPDATE_THROTTLE_MS,
   SOCKET_PING_INTERVAL_MS,
@@ -80,6 +81,7 @@ export class TripsGateway
     private readonly pendingTerminal: PendingTerminalService,
     private readonly acceptanceCache: TripAcceptanceCacheService,
     private readonly tripRequestTimeout: TripRequestTimeoutService,
+    private readonly socketIdentity: SocketIdentityService,
   ) {}
 
   afterInit(server: Server) {
@@ -559,6 +561,9 @@ export class TripsGateway
       this.logger.warn('REGISTER_DRIVER called without driverId');
       return { ok: false, message: 'Driver not registered' };
     }
+    if (!this.socketIdentity.checkRegistration(client, 'driver', driverId)) {
+      return { ok: false, message: 'Not authorised' };
+    }
 
     const skipRestore = skipTripRestore === true;
     if (
@@ -684,6 +689,9 @@ export class TripsGateway
     if (!userId) {
       this.logger.warn('REGISTER_USER called without userId');
       return { ok: false, message: 'User not registered' };
+    }
+    if (!this.socketIdentity.checkRegistration(client, 'user', userId)) {
+      return { ok: false, message: 'Not authorised' };
     }
 
     const skipRestore = skipTripRestore === true;

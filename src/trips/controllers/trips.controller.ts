@@ -5,6 +5,7 @@ import {
   Body,
   Logger,
   Res,
+  UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiTags, ApiOperation, ApiResponse, ApiBody } from '@nestjs/swagger';
@@ -23,6 +24,7 @@ import { TripId } from '../utils/trip-id.util';
 import { EVENTS } from '../../config/events.constant';
 import { TripsGateway } from '../gateways/trips.gateway';
 import { TripStatusRegistryService } from '../services/trip-status-registry.service';
+import { SharedSecretGuard } from '../auth/shared-secret.guard';
 
 const STATUS = {
   REQUESTED: 1,
@@ -48,6 +50,7 @@ const STATUS_LABELS: Record<number, string> = {
 
 @ApiTags('Trips')
 @Controller()
+@UseGuards(SharedSecretGuard)
 export class TripsController {
   private readonly logger = new Logger(TripsController.name);
 

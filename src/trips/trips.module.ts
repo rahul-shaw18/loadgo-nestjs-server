@@ -19,6 +19,7 @@ import { TripLifecycleLockService } from './services/trip-lifecycle-lock.service
 import { TripAcceptanceCacheService } from './services/trip-acceptance-cache.service';
 import { TripRequestTimeoutService } from './services/trip-request-timeout.service';
 import { TripStatusRegistryService } from './services/trip-status-registry.service';
+import { SocketIdentityService } from './auth/socket-identity.service';
 
 @Module({
   controllers: [TripsController],
@@ -42,6 +43,7 @@ import { TripStatusRegistryService } from './services/trip-status-registry.servi
     TripAcceptanceCacheService,
     TripRequestTimeoutService,
     TripStatusRegistryService,
+    SocketIdentityService,
   ],
 })
 export class TripsModule {}
