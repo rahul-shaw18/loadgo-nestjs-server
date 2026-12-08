@@ -130,18 +130,26 @@ export class TripStatusRegistryService {
         reason: 'socket handler is applying this status and will broadcast it',
       };
     }
+    // PHP is the source of truth, so a forward jump it reports (e.g. 2 → 5
+    // when an admin completes a trip) is still broadcast. Only repeats and
+    // moves backwards / after the end are held back.
     const last = this.getLastBroadcast(tripId);
-    const verdict = classifyTransition(last, status);
-    if (verdict === 'apply') {
+    if (last === null) {
       return { broadcast: true };
     }
-    return {
-      broadcast: false,
-      reason:
-        verdict === 'duplicate'
-          ? `status ${status} already broadcast (last ${last})`
-          : `stale/out-of-order: last broadcast ${last}, got ${status}`,
-    };
+    if (last === status) {
+      return { broadcast: false, reason: `status ${status} already broadcast` };
+    }
+    if (
+      TERMINAL_TRIP_STATUSES.has(last) ||
+      lifecycleRank(status) < lifecycleRank(last)
+    ) {
+      return {
+        broadcast: false,
+        reason: `stale/out-of-order: last broadcast ${last}, got ${status}`,
+      };
+    }
+    return { broadcast: true };
   }
 
   private sweep(): void {

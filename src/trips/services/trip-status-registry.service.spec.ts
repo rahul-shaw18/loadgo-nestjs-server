@@ -48,6 +48,12 @@ describe('TripStatusRegistryService', () => {
     expect(registry.checkRemoteUpdate(1, 2).broadcast).toBe(true);
   });
 
+  it('still broadcasts a forward jump PHP reports (2 -> 5)', () => {
+    registry.recordBroadcast(1, 2);
+    expect(registry.checkRemoteUpdate(1, 5).broadcast).toBe(true);
+    expect(registry.checkRemoteUpdate(1, 2).broadcast).toBe(false);
+  });
+
   it('starts afresh after reset (new offer cycle)', () => {
     registry.recordBroadcast(1, 7);
     registry.reset(1);

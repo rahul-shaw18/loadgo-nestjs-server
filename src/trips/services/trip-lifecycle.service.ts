@@ -44,6 +44,8 @@ const STATUS_TEXT: Record<number, string> = {
   8: 'expired (no driver found)',
 };
 
+const ACCEPT_LOOKUP_TIMEOUT_MS = 3000;
+
 function describeStatus(status: number | null): string {
   return status === null ? 'unknown' : (STATUS_TEXT[status] ?? `status ${status}`);
 }
@@ -339,16 +341,19 @@ export class TripLifecycleService {
     }
 
     try {
-      // Uncached read: we need the assigned driver, not only the status.
-      const snapshot = await this.backendApi.fetchTripSnapshot(params.tripId);
+      // Nest already knows who accepted when the accept went through here;
+      // only ask PHP otherwise, briefly, since the driver app waits ~8 s in
+      // total. If PHP does not answer in time, carry on to the PATCH as before.
+      const cached = this.acceptanceCache.get(params.tripId);
+      const snapshot = cached
+        ? { status: TRIP_STATUS.ACCEPTED as number, driverId: String(cached.driverId), fare: null }
+        : await this.backendApi.fetchTripSnapshot(params.tripId, {
+            timeoutMs: ACCEPT_LOOKUP_TIMEOUT_MS,
+          });
       const current = snapshot.status;
 
       if (current !== null && current !== TRIP_STATUS.REQUESTED) {
-        const known =
-          snapshot.driverId ??
-          (this.acceptanceCache.get(params.tripId)?.driverId !== undefined
-            ? String(this.acceptanceCache.get(params.tripId)?.driverId)
-            : null);
+        const known = snapshot.driverId;
         const mine = known !== null && known === String(params.driverId);
 
         if (mine && (current === TRIP_STATUS.ACCEPTED || current === TRIP_STATUS.STARTED)) {

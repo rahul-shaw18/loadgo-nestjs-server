@@ -127,6 +127,7 @@ export class BackendApiService {
   private async request<T>(
     path: string,
     init: RequestInit,
+    timeoutOverrideMs?: number,
   ): Promise<{
     ok: boolean;
     data?: T;
@@ -137,9 +138,10 @@ export class BackendApiService {
   }> {
     // R12: without a timeout a hung PHP call held the trip lock for minutes.
     const timeoutMs =
-      (init.method ?? 'GET').toUpperCase() === 'GET'
+      timeoutOverrideMs ??
+      ((init.method ?? 'GET').toUpperCase() === 'GET'
         ? BACKEND_READ_TIMEOUT_MS
-        : BACKEND_WRITE_TIMEOUT_MS;
+        : BACKEND_WRITE_TIMEOUT_MS);
     try {
       const res = await fetch(`${BACKEND_BASE_URL}${path}`, {
         ...init,
@@ -450,13 +452,17 @@ export class BackendApiService {
   }
 
   /** Uncached read of one trip: status, assigned driver and fare. */
-  async fetchTripSnapshot(tripId: TripId): Promise<TripSnapshot> {
+  async fetchTripSnapshot(
+    tripId: TripId,
+    options?: { timeoutMs?: number },
+  ): Promise<TripSnapshot> {
     this.tripStatusCache.delete(tripIdKey(tripId));
 
     const param = tripLookupQuery(tripId);
     const result = await this.request<Record<string, unknown>>(
       `${BACKEND_ENDPOINTS.GET_LIVE_TRIP}?${param}`,
       { method: 'GET' },
+      options?.timeoutMs,
     );
 
     if (!result.ok || !result.data) {
