@@ -262,3 +262,13 @@ export function extractTripRecord(
   }
   return trips.length === 1 ? trips[0] : null;
 }
+
+/** Assigned driver id of one trip record as a string, or null when unassigned. */
+export function readTripDriverId(record: Record<string, unknown>): string | null {
+  const id = readParticipantId(record, DRIVER_FIELDS);
+  if (id === null || id === undefined) {
+    return null;
+  }
+  const text = String(id).trim();
+  return text === '' || text === '0' ? null : text;
+}

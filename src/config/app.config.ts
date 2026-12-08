@@ -6,6 +6,10 @@ export const BACKEND_BASE_URL =
 /** Optional service JWT for server-to-server PHP API calls */
 export const BACKEND_SERVICE_TOKEN = process.env.BACKEND_SERVICE_TOKEN || '';
 
+/** R12: PHP call timeouts. Reads fail fast; writes allow for PHP's own synchronous notify to Nest. */
+export const BACKEND_READ_TIMEOUT_MS = Number(process.env.BACKEND_READ_TIMEOUT_MS) || 8 * 1000;
+export const BACKEND_WRITE_TIMEOUT_MS = Number(process.env.BACKEND_WRITE_TIMEOUT_MS) || 15 * 1000;
+
 // Timer durations (in milliseconds)
 export const SCREEN_TIMER_MS = 60 * 1000; // 60 seconds — time shown on driver screen per trip
 export const BACKGROUND_TIMER_MS = 5 * 60 * 1000; // 5 minutes — total lifetime of a trip in a driver's queue
