@@ -48,6 +48,9 @@ export class OfferManagerService {
   private readonly logger = new Logger(OfferManagerService.name);
 
   private activeOffers: Record<string, ActiveOffer> = {};
+  /** R9: one queue walk per driver at a time; a second request re-runs after. */
+  private readonly advancing = new Set<string>();
+  private readonly advanceAgain = new Map<string, string>();
   private readonly offersSentOnSocket = new Map<string, Set<string>>();
 
   constructor(
@@ -135,7 +138,7 @@ export class OfferManagerService {
     io: Server,
     driverId: string,
     queueEntry: QueueEntry,
-    options?: { socketId?: string },
+    options?: { socketId?: string; freshWindow?: boolean },
   ): boolean {
     const now = Date.now();
     const bgTimeLeft = queueEntry.bgExpireAt - now;
@@ -151,7 +154,18 @@ export class OfferManagerService {
       return false;
     }
 
-    const effectiveScreenMs = Math.min(SCREEN_TIMER_MS, bgTimeLeft);
+    // R8: every emit used to restart a full 60 s window. Re-sends (reconnect,
+    // socket flap) now keep the window the driver was first given; only a
+    // first offer or a fare raise (freshWindow) opens a new one.
+    const existingLeft =
+      queueEntry.offerExpiresAt !== undefined
+        ? queueEntry.offerExpiresAt - now
+        : null;
+    const effectiveScreenMs =
+      !options?.freshWindow && existingLeft !== null && existingLeft > 0
+        ? Math.min(existingLeft, bgTimeLeft)
+        : Math.min(SCREEN_TIMER_MS, bgTimeLeft);
+    queueEntry.offerExpiresAt = now + effectiveScreenMs;
 
     this.clearOffer(driverId);
 
@@ -169,6 +183,10 @@ export class OfferManagerService {
     const payload = {
       tripId: queueEntry.tripId,
       screenTimeout: Math.ceil(effectiveScreenMs / 1000),
+      // Absolute end of the window plus the server clock, so apps can count
+      // down correctly despite their own clock offset (added in Phase 4).
+      offerExpiresAt: queueEntry.offerExpiresAt,
+      serverNow: now,
     };
 
     this.logger.log(
@@ -195,7 +213,27 @@ export class OfferManagerService {
     trigger: string,
   ): Promise<void> {
     const id = String(driverId);
+    if (this.advancing.has(id)) {
+      this.advanceAgain.set(id, trigger);
+      this.logger.debug(
+        `[DriverQueue] Driver ${id} — ${trigger}: queue walk already running, will re-run after`,
+      );
+      return;
+    }
+    this.advancing.add(id);
+    try {
+      await this.walkQueue(io, id, trigger);
+    } finally {
+      this.advancing.delete(id);
+      const again = this.advanceAgain.get(id);
+      if (again !== undefined) {
+        this.advanceAgain.delete(id);
+        void this.advanceToNextOffer(io, id, `${again} (re-run)`);
+      }
+    }
+  }
 
+  private async walkQueue(io: Server, id: string, trigger: string): Promise<void> {
     if (!this.driverState.canReceiveOffers(id)) {
       this.logger.debug(
         `[DriverQueue] Driver ${id} — ${trigger}: cannot receive offers`,
@@ -241,6 +279,19 @@ export class OfferManagerService {
           continue;
         }
 
+        if (
+          nextTrip.offerExpiresAt !== undefined &&
+          nextTrip.offerExpiresAt <= Date.now()
+        ) {
+          // Its window ran out while the driver was away (disconnect clears
+          // the timer); do not hand out another full window for it.
+          this.driverQueue.removeTripFromDriver(id, nextTrip.tripId);
+          this.logger.log(
+            `[DriverQueue] Driver ${id}\nTrip ${nextTrip.tripId}\nOffer window ended while away\n\nRemoving from queue...`,
+          );
+          continue;
+        }
+
         if (this.rejectionCooldown.isHidden(id, nextTrip.tripId)) {
           this.logger.log(
             `[DriverQueue] Driver ${id}\nTrip ${nextTrip.tripId}\nRejection cooldown active — deferring`,
@@ -270,6 +321,14 @@ export class OfferManagerService {
           this.logger.log(
             `[DriverQueue] Driver ${id}\nTrip ${nextTrip.tripId}\n${validation.reason}`,
           );
+        }
+
+        // The trip lookup above awaited PHP; things may have changed since.
+        if (this.activeOffers[id] || !this.driverState.canReceiveOffers(id)) {
+          return;
+        }
+        if (!this.driverQueue.hasTripInQueue(id, nextTrip.tripId)) {
+          continue;
         }
 
         const socketId = this.connectionManager.getDriverSocketId(id);
@@ -345,17 +404,26 @@ export class OfferManagerService {
     );
     this.driverQueue.logQueueState(id, 'Reconnect — restoring queue');
 
-    const nextTrip = this.driverQueue.getNextTrip(id);
-    if (
-      nextTrip &&
-      this.hasOfferSentOnSocket(socketId, nextTrip.tripId) &&
-      this.activeOffers[id]
-    ) {
-      this.logger.log(
-        `[driver-recovery] Trip ${nextTrip.tripId} already active on this connection — skipping`,
-      );
-      this.logger.log(`[driver-recovery] Recovery complete`);
-      return;
+    const active = this.activeOffers[id];
+    if (active) {
+      if (this.hasOfferSentOnSocket(socketId, active.tripId)) {
+        this.logger.log(
+          `[driver-recovery] Trip ${active.tripId} already active on this connection — skipping`,
+        );
+        this.logger.log(`[driver-recovery] Recovery complete`);
+        return;
+      }
+      // R10: the offer was showing on the old socket (flap before the old one
+      // was seen as dead); send it to the new socket with the same window.
+      const entry = this.driverQueue.getQueueEntry(id, active.tripId);
+      if (entry && this.emitIncomingTrip(io, id, entry, { socketId })) {
+        this.logger.log(
+          `[driver-recovery] Re-sent active trip ${active.tripId} to new socket ${socketId}`,
+        );
+        this.logger.log(`[driver-recovery] Recovery complete`);
+        return;
+      }
+      this.clearOffer(id);
     }
 
     await this.advanceToNextOffer(io, id, 'reconnect-recovery');
@@ -440,7 +508,7 @@ export class OfferManagerService {
       this.logger.log(
         `[UPDATE_FARE]\nDriver:\n${driverId}\n\nActive offer for trip ${tripId}\n\nRe-emitting INCOMING_TRIP`,
       );
-      this.emitIncomingTrip(io, driverId, entry);
+      this.emitIncomingTrip(io, driverId, entry, { freshWindow: true });
     }
   }
 
@@ -479,13 +547,9 @@ export class OfferManagerService {
         `[${context}]\nDriver:\n${id}\n\nTrip already queued\n\nLeaving existing entry unchanged`,
       );
 
-      const active = this.activeOffers[id];
-      if (active && tripIdsEqual(active.tripId, tripId)) {
-        const entry = this.driverQueue.getQueueEntry(id, tripId);
-        if (entry) {
-          this.emitIncomingTrip(io, id, entry);
-        }
-      }
+      // R8/F10: no re-emit here. UPDATE_FARE already re-sent the offer via
+      // reemitActiveOffersForTrip, and this ran right after it (two
+      // INCOMING_TRIP in the same ms); PHP's notify on a fare raise was a third.
       return 'exists';
     }
 

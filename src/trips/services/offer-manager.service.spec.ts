@@ -66,10 +66,10 @@ describe('OfferManagerService', () => {
       await service.advanceToNextOffer(io, 93, 'test');
 
       expect(emit).toHaveBeenCalledTimes(1);
-      expect(emit).toHaveBeenCalledWith(EVENTS.INCOMING_TRIP, {
+      expect(emit).toHaveBeenCalledWith(EVENTS.INCOMING_TRIP, expect.objectContaining({
         tripId: 1009,
         screenTimeout: 60,
-      });
+      }));
       expect(service.hasOffer(93)).toBe(true);
       expect(driverQueue.getQueueTripIds(93)).toEqual([1009, 1012, 1014]);
     });
@@ -98,10 +98,10 @@ describe('OfferManagerService', () => {
       await jest.advanceTimersByTimeAsync(5000);
 
       expect(emit).toHaveBeenCalledTimes(2);
-      expect(emit).toHaveBeenLastCalledWith(EVENTS.INCOMING_TRIP, {
+      expect(emit).toHaveBeenLastCalledWith(EVENTS.INCOMING_TRIP, expect.objectContaining({
         tripId: 1012,
         screenTimeout: 60,
-      });
+      }));
     });
 
     it('tells only the driver when its offer screen timer expires (R4), never the trip room', async () => {
@@ -130,10 +130,10 @@ describe('OfferManagerService', () => {
       await service.advanceToNextOffer(io, 93, 'test');
 
       expect(driverQueue.hasTripInQueue(93, 1009)).toBe(false);
-      expect(emit).toHaveBeenCalledWith(EVENTS.INCOMING_TRIP, {
+      expect(emit).toHaveBeenCalledWith(EVENTS.INCOMING_TRIP, expect.objectContaining({
         tripId: 1012,
         screenTimeout: 60,
-      });
+      }));
     });
 
     it('still offers a trip when status lookup returns unknown/null instead of removing it', async () => {
@@ -144,10 +144,10 @@ describe('OfferManagerService', () => {
       await service.advanceToNextOffer(io, 93, 'reject');
 
       expect(driverQueue.hasTripInQueue(93, 1046)).toBe(true);
-      expect(emit).toHaveBeenCalledWith(EVENTS.INCOMING_TRIP, {
+      expect(emit).toHaveBeenCalledWith(EVENTS.INCOMING_TRIP, expect.objectContaining({
         tripId: 1046,
         screenTimeout: 60,
-      });
+      }));
     });
 
     it('continues past known-invalid trips and offers the first valid one', async () => {
@@ -164,10 +164,10 @@ describe('OfferManagerService', () => {
       await service.advanceToNextOffer(io, 93, 'test');
 
       // null status keeps 1046 and offers it optimistically
-      expect(emit).toHaveBeenCalledWith(EVENTS.INCOMING_TRIP, {
+      expect(emit).toHaveBeenCalledWith(EVENTS.INCOMING_TRIP, expect.objectContaining({
         tripId: 1046,
         screenTimeout: 60,
-      });
+      }));
       expect(driverQueue.hasTripInQueue(93, 1046)).toBe(true);
     });
 
@@ -183,10 +183,10 @@ describe('OfferManagerService', () => {
       await service.advanceToNextOffer(io, 93, 'reject');
 
       expect(driverQueue.hasTripInQueue(93, 1046)).toBe(false);
-      expect(emit).toHaveBeenCalledWith(EVENTS.INCOMING_TRIP, {
+      expect(emit).toHaveBeenCalledWith(EVENTS.INCOMING_TRIP, expect.objectContaining({
         tripId: 1047,
         screenTimeout: 60,
-      });
+      }));
     });
 
     it('continues queue processing when validation throws for one trip', async () => {
@@ -200,10 +200,10 @@ describe('OfferManagerService', () => {
       await service.advanceToNextOffer(io, 93, 'test');
 
       // thrown validation is treated as optimistic offer for 1046
-      expect(emit).toHaveBeenCalledWith(EVENTS.INCOMING_TRIP, {
+      expect(emit).toHaveBeenCalledWith(EVENTS.INCOMING_TRIP, expect.objectContaining({
         tripId: 1046,
         screenTimeout: 60,
-      });
+      }));
     });
   });
 
@@ -214,10 +214,10 @@ describe('OfferManagerService', () => {
       await service.recoverPendingOffersOnRegister(io, 93, 'socket-93');
 
       expect(backendApi.fetchTripStatus).toHaveBeenCalledWith(901);
-      expect(emit).toHaveBeenCalledWith(EVENTS.INCOMING_TRIP, {
+      expect(emit).toHaveBeenCalledWith(EVENTS.INCOMING_TRIP, expect.objectContaining({
         tripId: 901,
         screenTimeout: 60,
-      });
+      }));
       expect(service.hasOfferSentOnSocket('socket-93', 901)).toBe(true);
     });
 
