@@ -905,6 +905,7 @@ export class TripsGateway
       tripId,
       driverId,
       vehicleNo,
+      otp: payload.otp != null ? String(payload.otp) : undefined,
       lat: coordinates.lat,
       lng: coordinates.lng,
       broadcastPayload: {

@@ -196,6 +196,7 @@ export class TripLifecycleService {
       usersRating?: number;
       lat?: string;
       lng?: string;
+      otp?: string;
     },
   ): Promise<SocketAck> {
     const terminal = this.rejectIfTerminal(params.tripId, params.context);
@@ -258,6 +259,7 @@ export class TripLifecycleService {
         usersRating: params.usersRating,
         lat: params.lat,
         lng: params.lng,
+        otp: params.otp,
       });
 
       if (!updated) {

@@ -114,6 +114,10 @@ export class TripStartedSocketDto {
   @IsNotEmpty()
   tripId: number | string;
 
+  @ApiPropertyOptional({ description: 'Start OTP the driver entered; forwarded to PHP for checking' })
+  @IsOptional()
+  otp?: string | number;
+
   @ApiPropertyOptional({ description: 'Driver ID (resolved from socket if omitted)' })
   @IsOptional()
   driverId?: string | number;

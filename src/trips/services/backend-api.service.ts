@@ -51,6 +51,8 @@ export interface UpdateTripStatusParams {
   usersRating?: number;
   lat?: string;
   lng?: string;
+  /** F13: start OTP, checked by PHP when present. */
+  otp?: string;
 }
 
 const STATUS_LABELS: Record<number, string> = {
@@ -226,6 +228,7 @@ export class BackendApiService {
       usersRating,
       lat,
       lng,
+      otp,
     } = params;
     const statusLabel = STATUS_LABELS[status] ?? `STATUS_${status}`;
 
@@ -248,6 +251,7 @@ export class BackendApiService {
         lat,
         lng,
       };
+      if (otp !== undefined && status === TRIP_STATUS.STARTED) body.otp = otp;
     } else {
       body = {
         id: tripId,
