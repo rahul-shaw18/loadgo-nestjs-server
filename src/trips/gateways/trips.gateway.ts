@@ -29,8 +29,10 @@ import { TripAcceptanceCacheService } from '../services/trip-acceptance-cache.se
 import { TripRequestTimeoutService } from '../services/trip-request-timeout.service';
 import { EVENTS } from '../../config/events.constant';
 import { SocketIdentityService } from '../auth/socket-identity.service';
+import { socketAuthConfig } from '../auth/auth.config';
 import {
   LOCATION_UPDATE_THROTTLE_MS,
+  LOCATION_PERSIST_INTERVAL_MS,
   SOCKET_PING_INTERVAL_MS,
   SOCKET_PING_TIMEOUT_MS,
   TRIP_STATUS,
@@ -61,6 +63,7 @@ export class TripsGateway
 
   // Throttle high-frequency GPS updates per driver
   private lastLocationUpdateAt = new Map<string, number>();
+  private lastLocationPersistAt = new Map<string, number>();
 
   private readonly driverRegisterChains = new Map<string, Promise<void>>();
 
@@ -173,6 +176,9 @@ export class TripsGateway
       if (this.pendingTerminal.isBlocked(entityId, normalizedProvided)) {
         return null;
       }
+      if (!this.isClaimedTripConsistent(entityId, normalizedProvided)) {
+        return null;
+      }
       return normalizedProvided;
     }
 
@@ -185,6 +191,27 @@ export class TripsGateway
     }
 
     return restored;
+  }
+
+  /**
+   * R2: REGISTER_* trusted the tripId the client sent and joined its room.
+   * If Nest already knows the trip's driver and user and the caller is
+   * neither, log it; with SOCKET_AUTH_MODE=enforce, do not join.
+   */
+  private isClaimedTripConsistent(entityId: string | number, tripId: TripId): boolean {
+    const participants = this.tripParticipants.get(tripId);
+    if (!participants || (!participants.driverId && !participants.userId)) {
+      return true;
+    }
+    const id = String(entityId);
+    if (String(participants.driverId ?? '') === id || String(participants.userId ?? '') === id) {
+      return true;
+    }
+    const enforce = socketAuthConfig().mode === 'enforce';
+    this.logger.warn(
+      `[rejoin-check:${enforce ? 'enforce' : 'log'}] ${id} claimed trip ${tripIdKey(tripId)} owned by driver ${participants.driverId ?? '?'} / user ${participants.userId ?? '?'}`,
+    );
+    return !enforce;
   }
 
   private clearDriverTripAssociation(
@@ -504,7 +531,13 @@ export class TripsGateway
       { driverId },
     );
     this.locationCache.set(tripId, update);
-    this.backendApi.persistDriverLocation(update);
+    // R20: broadcast every update, but write to PHP at most every few seconds
+    // (was one PATCH per driver per second).
+    const lastPersistAt = this.lastLocationPersistAt.get(driverId) ?? 0;
+    if (now - lastPersistAt >= LOCATION_PERSIST_INTERVAL_MS) {
+      this.lastLocationPersistAt.set(driverId, now);
+      this.backendApi.persistDriverLocation(update);
+    }
 
     return { ok: true };
   }

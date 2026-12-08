@@ -29,8 +29,11 @@ async function bootstrap() {
     .addTag('Health', 'Server health check')
     .addTag('Trips', 'Trip notification and status management')
     .build();
-  const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('api-docs', app, document);
+  // R25: Swagger can be switched off in production with DISABLE_SWAGGER=true.
+  if (process.env.DISABLE_SWAGGER !== 'true') {
+    const document = SwaggerModule.createDocument(app, config);
+    SwaggerModule.setup('api-docs', app, document);
+  }
 
   await app.listen(process.env.PORT ?? 3000);
 

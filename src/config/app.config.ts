@@ -15,6 +15,9 @@ export const SCREEN_TIMER_MS = 60 * 1000; // 60 seconds — time shown on driver
 export const BACKGROUND_TIMER_MS = 5 * 60 * 1000; // 5 minutes — total lifetime of a trip in a driver's queue
 export const ROTATION_GAP_MS = 5 * 1000; // 5 seconds — gap between trip rotations
 export const LOCATION_UPDATE_THROTTLE_MS = 1000; // 1 second — max location broadcasts per driver
+/** R20: how often a driver's live location is written to PHP (patchDriver). */
+export const LOCATION_PERSIST_INTERVAL_MS =
+  Number(process.env.LOCATION_PERSIST_INTERVAL_MS) || 5 * 1000;
 export const DISCONNECT_GRACE_MS = 30 * 1000; // 30 seconds — grace before driver queue cleanup
 /** @deprecated Prefer gradual rejection cooldown helpers below */
 export const REJECTION_COOLDOWN_MS = 30 * 1000;

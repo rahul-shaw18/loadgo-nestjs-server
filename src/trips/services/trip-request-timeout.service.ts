@@ -19,7 +19,8 @@ export const TRIP_REQUEST_TIMEOUT_MESSAGE =
 @Injectable()
 export class TripRequestTimeoutService {
   private readonly logger = new Logger(TripRequestTimeoutService.name);
-  private readonly terminalTrips = new Set<string>();
+  /** R17: tripId → when it timed out; entries older than a day are dropped. */
+  private readonly terminalTrips = new Map<string, number>();
 
   constructor(
     private readonly driverQueue: DriverQueueService,
@@ -38,7 +39,14 @@ export class TripRequestTimeoutService {
   }
 
   private markTerminal(tripId: TripId): void {
-    this.terminalTrips.add(tripIdKey(tripId));
+    const now = Date.now();
+    this.terminalTrips.set(tripIdKey(tripId), now);
+    if (this.terminalTrips.size % 200 === 0) {
+      const cutoff = now - 24 * 60 * 60 * 1000;
+      for (const [key, at] of this.terminalTrips) {
+        if (at < cutoff) this.terminalTrips.delete(key);
+      }
+    }
   }
 
   handleRequestTimeout(
