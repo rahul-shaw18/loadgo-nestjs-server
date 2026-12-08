@@ -386,17 +386,14 @@ export class OfferManagerService {
       });
     }
 
-    this.tripEventEmitter.emitToTripRoom(
-      io,
-      offer.tripId,
-      EVENTS.TRIP_REQUEST_TIMEOUT,
-      { tripId: offer.tripId, driverId: id },
-      'offer-screen-timeout',
-      { driverId: id },
-    );
+    // R4: a single driver's 60 s window ending is not a trip timeout. It used to
+    // go to the trip ROOM (customer saw "timeout" while the search went on) and
+    // emitToTripRoom also joined this unassigned driver to the customer's room.
+    // The driver is told through INCOMING_TRIP_EXPIRED above.
 
     delete this.activeOffers[id];
-    this.driverQueue.removeFrontTrip(id);
+    // R16: remove the trip that expired, not whatever is at the queue front.
+    this.driverQueue.removeTripFromDriver(id, offer.tripId);
 
     if (this.driverState.canReceiveOffers(id)) {
       this.scheduleNextOffer(io, id, 'screen-timeout');

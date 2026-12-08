@@ -101,20 +101,18 @@ describe('OfferManagerService', () => {
       });
     });
 
-    it('emits TRIP_REQUEST_TIMEOUT to the trip room when the offer screen timer expires', async () => {
+    it('tells only the driver when its offer screen timer expires (R4), never the trip room', async () => {
       driverQueue.addTripToDriver(93, 1009);
+      driverQueue.addTripToDriver(93, 1012);
 
       await service.advanceToNextOffer(io, 93, 'test');
       await jest.advanceTimersByTimeAsync(60_000);
 
-      expect(tripEventEmitter.emitToTripRoom).toHaveBeenCalledWith(
-        io,
-        1009,
-        EVENTS.TRIP_REQUEST_TIMEOUT,
-        { tripId: 1009, driverId: '93' },
-        'offer-screen-timeout',
-        { driverId: '93' },
-      );
+      expect(tripEventEmitter.emitToTripRoom).not.toHaveBeenCalled();
+      expect(emit).toHaveBeenCalledWith(EVENTS.INCOMING_TRIP_EXPIRED, {
+        tripId: 1009,
+      });
+      expect(driverQueue.getQueueTripIds(93)).toEqual([1012]);
     });
 
     it('skips trips that are no longer pending and offers the next valid one', async () => {
