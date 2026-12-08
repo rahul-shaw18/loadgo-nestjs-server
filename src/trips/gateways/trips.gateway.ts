@@ -768,6 +768,8 @@ export class TripsGateway
         return acceptResult;
       }
 
+      this.offerManager.confirmAccept(driverId, normalizedTripId);
+
       if (acceptResult.duplicate) {
         return acceptResult;
       }

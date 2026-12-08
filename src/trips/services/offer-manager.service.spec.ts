@@ -74,15 +74,18 @@ describe('OfferManagerService', () => {
       expect(driverQueue.getQueueTripIds(93)).toEqual([1009, 1012, 1014]);
     });
 
-    it('clears the entire queue when the driver accepts the active trip', () => {
+    it('keeps the queue until PHP confirms the accept, then clears it (R13)', () => {
       driverQueue.addTripToDriver(93, 1009);
       driverQueue.addTripToDriver(93, 1012);
 
       const result = service.handleAccept(93, 1009);
 
       expect(result.valid).toBe(true);
-      expect(driverQueue.getQueueSize(93)).toBe(0);
       expect(service.hasOffer(93)).toBe(false);
+      expect(driverQueue.getQueueTripIds(93)).toEqual([1009, 1012]);
+
+      service.confirmAccept(93, 1009);
+      expect(driverQueue.getQueueSize(93)).toBe(0);
     });
 
     it('presents the next valid trip after reject', async () => {

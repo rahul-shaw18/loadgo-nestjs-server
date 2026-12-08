@@ -16,6 +16,10 @@ import { TripRejectionCooldownService } from './trip-rejection-cooldown.service'
 import { TripRequestTimeoutService } from './trip-request-timeout.service';
 import { EVENTS } from '../../config/events.constant';
 import { TripId } from '../utils/trip-id.util';
+import {
+  classifyTransition,
+  TripStatusRegistryService,
+} from './trip-status-registry.service';
 
 export interface SocketAck {
   ok: boolean;
@@ -23,6 +27,25 @@ export interface SocketAck {
   duplicate?: boolean;
   retryComplete?: boolean;
   tripId?: TripId;
+  /** Machine-readable reason on ok:false (added in Phase 4; older apps ignore it). */
+  code?: 'TRIP_TAKEN' | 'TRIP_UNAVAILABLE' | 'TRIP_STATE_CONFLICT';
+  /** Trip status PHP reported when the request was refused or was a repeat. */
+  status?: number;
+}
+
+const STATUS_TEXT: Record<number, string> = {
+  1: 'still searching',
+  2: 'already accepted',
+  3: 'revoked',
+  4: 'already started',
+  5: 'already completed',
+  6: 'cancelled by the customer',
+  7: 'cancelled by the driver',
+  8: 'expired (no driver found)',
+};
+
+function describeStatus(status: number | null): string {
+  return status === null ? 'unknown' : (STATUS_TEXT[status] ?? `status ${status}`);
 }
 
 @Injectable()
@@ -43,6 +66,7 @@ export class TripLifecycleService {
     private readonly acceptanceCache: TripAcceptanceCacheService,
     private readonly rejectionCooldown: TripRejectionCooldownService,
     private readonly tripRequestTimeout: TripRequestTimeoutService,
+    private readonly statusRegistry: TripStatusRegistryService,
   ) {}
 
   private rejectIfTerminal(tripId: TripId, context: string): SocketAck | null {
@@ -128,16 +152,28 @@ export class TripLifecycleService {
     this.cleanupTerminalTrip(io, tripId);
   }
 
-  private async isStatusAlreadyApplied(
+  /**
+   * R7: replaces the old `current >= target` check, which let a driver start a
+   * trip the customer had cancelled (6 >= 4) and returned ok:true for it.
+   */
+  private async checkTransition(
     tripId: TripId,
     targetStatus: number,
-  ): Promise<boolean> {
-    const currentStatus = await this.backendApi.fetchTripStatus(tripId);
-    if (currentStatus === null) {
-      return false;
-    }
+  ): Promise<{ verdict: 'apply' | 'duplicate' | 'conflict'; current: number | null }> {
+    const current = await this.backendApi.fetchTripStatus(tripId);
+    return { verdict: classifyTransition(current, targetStatus), current };
+  }
 
-    return currentStatus >= targetStatus;
+  /** PATCH to PHP while REST callbacks for the same status are held back. */
+  private async writeStatus(
+    params: Parameters<BackendApiService['updateTripStatus']>[0],
+  ): Promise<boolean> {
+    this.statusRegistry.beginLocalWrite(params.tripId, params.status);
+    try {
+      return await this.backendApi.updateTripStatus(params);
+    } finally {
+      this.statusRegistry.endLocalWrite(params.tripId, params.status);
+    }
   }
 
   async processDriverLifecycle(
@@ -182,18 +218,34 @@ export class TripLifecycleService {
     }
 
     try {
-      if (await this.isStatusAlreadyApplied(params.tripId, params.status)) {
+      const { verdict, current } = await this.checkTransition(
+        params.tripId,
+        params.status,
+      );
+      if (verdict === 'duplicate') {
         this.logger.log(
-          `[${params.context}] ${params.event} ignored trip ${params.tripId} — status already >= ${params.status}`,
+          `[${params.context}] ${params.event} ignored trip ${params.tripId} — already applied (status ${current})`,
         );
-        return { ok: true, duplicate: true, tripId: params.tripId };
+        return { ok: true, duplicate: true, tripId: params.tripId, status: current ?? undefined };
+      }
+      if (verdict === 'conflict') {
+        this.logger.warn(
+          `[${params.context}] ${params.event} refused for trip ${params.tripId} — trip is ${describeStatus(current)} (status ${current})`,
+        );
+        return {
+          ok: false,
+          message: `Trip is ${describeStatus(current)}`,
+          code: 'TRIP_STATE_CONFLICT',
+          status: current ?? undefined,
+          tripId: params.tripId,
+        };
       }
 
       this.logger.log(
         `[${params.context}] PATCH status ${params.status} for trip ${params.tripId} driver ${params.driverId}`,
       );
 
-      const updated = await this.backendApi.updateTripStatus({
+      const updated = await this.writeStatus({
         tripId: params.tripId,
         status: params.status,
         driverId: params.driverId,
@@ -231,6 +283,7 @@ export class TripLifecycleService {
       this.disconnectTracker.clearDisconnectFlag(params.driverId);
       this.tripParticipants.setDriver(params.tripId, params.driverId);
 
+      this.statusRegistry.recordBroadcast(params.tripId, params.status);
       this.tripEventEmitter.emitToTripRoom(
         io,
         params.tripId,
@@ -286,19 +339,43 @@ export class TripLifecycleService {
     }
 
     try {
-      if (await this.isStatusAlreadyApplied(params.tripId, TRIP_STATUS.ACCEPTED)) {
-        this.logger.log(
-          `[${params.context}] TRIP_ACCEPTED ignored trip ${params.tripId} — already accepted`,
+      // Uncached read: we need the assigned driver, not only the status.
+      const snapshot = await this.backendApi.fetchTripSnapshot(params.tripId);
+      const current = snapshot.status;
+
+      if (current !== null && current !== TRIP_STATUS.REQUESTED) {
+        const known =
+          snapshot.driverId ??
+          (this.acceptanceCache.get(params.tripId)?.driverId !== undefined
+            ? String(this.acceptanceCache.get(params.tripId)?.driverId)
+            : null);
+        const mine = known !== null && known === String(params.driverId);
+
+        if (mine && (current === TRIP_STATUS.ACCEPTED || current === TRIP_STATUS.STARTED)) {
+          this.logger.log(
+            `[${params.context}] TRIP_ACCEPTED repeat for trip ${params.tripId} — already this driver's (status ${current})`,
+          );
+          return { ok: true, duplicate: true, tripId: params.tripId, status: current };
+        }
+
+        // R6: a losing accept used to get ok:true duplicate and overwrite the
+        // acceptance cache with the loser's id.
+        const taken = current === TRIP_STATUS.ACCEPTED || current === TRIP_STATUS.STARTED;
+        this.logger.warn(
+          `[${params.context}] TRIP_ACCEPTED refused for driver ${params.driverId} trip ${params.tripId} — ${describeStatus(current)}${known ? ` (driver ${known})` : ''}`,
         );
-        this.acceptanceCache.set({
+        return {
+          ok: false,
+          message: taken
+            ? 'Trip already accepted by another driver'
+            : `Trip is no longer available (${describeStatus(current)})`,
+          code: taken ? 'TRIP_TAKEN' : 'TRIP_UNAVAILABLE',
+          status: current,
           tripId: params.tripId,
-          driverId: params.driverId,
-          vehicleNo: params.vehicleNo,
-        });
-        return { ok: true, duplicate: true, tripId: params.tripId };
+        };
       }
 
-      const updated = await this.backendApi.updateTripStatus({
+      const updated = await this.writeStatus({
         tripId: params.tripId,
         status: TRIP_STATUS.ACCEPTED,
         driverId: params.driverId,
@@ -321,6 +398,7 @@ export class TripLifecycleService {
         vehicleNo: params.vehicleNo,
       });
 
+      this.statusRegistry.recordBroadcast(params.tripId, TRIP_STATUS.ACCEPTED);
       this.tripEventEmitter.emitToTripRoom(
         io,
         params.tripId,
@@ -371,18 +449,40 @@ export class TripLifecycleService {
     }
 
     try {
-      if (await this.isStatusAlreadyApplied(params.tripId, params.status)) {
+      const { verdict, current } = await this.checkTransition(
+        params.tripId,
+        params.status,
+      );
+      // A cancel on a trip that has already ended (timed out, completed,
+      // cancelled by either side) has nothing left to do: report it as done,
+      // with the real status, so the app can leave the search screen.
+      if (
+        verdict === 'duplicate' ||
+        (verdict === 'conflict' && current !== null && current !== TRIP_STATUS.STARTED)
+      ) {
         this.logger.log(
-          `[${params.context}] ${params.event} ignored trip ${params.tripId} — status already >= ${params.status}`,
+          `[${params.context}] ${params.event} for trip ${params.tripId} — trip already ${describeStatus(current)}, nothing to do`,
         );
-        return { ok: true, duplicate: true, tripId: params.tripId };
+        return { ok: true, duplicate: true, tripId: params.tripId, status: current ?? undefined };
+      }
+      if (verdict === 'conflict') {
+        this.logger.warn(
+          `[${params.context}] ${params.event} refused for trip ${params.tripId} — trip is ${describeStatus(current)}`,
+        );
+        return {
+          ok: false,
+          message: `Trip is ${describeStatus(current)}`,
+          code: 'TRIP_STATE_CONFLICT',
+          status: current ?? undefined,
+          tripId: params.tripId,
+        };
       }
 
       this.logger.log(
         `[${params.context}] PATCH status ${params.status} for trip ${params.tripId} user ${params.userId}`,
       );
 
-      const updated = await this.backendApi.updateTripStatus({
+      const updated = await this.writeStatus({
         tripId: params.tripId,
         status: params.status,
         userId: params.userId,
@@ -397,6 +497,7 @@ export class TripLifecycleService {
       }
 
       this.tripParticipants.setUser(params.tripId, params.userId);
+      this.statusRegistry.recordBroadcast(params.tripId, params.status);
 
       const assigneeDriverId =
         this.tripParticipants.get(params.tripId)?.driverId ??

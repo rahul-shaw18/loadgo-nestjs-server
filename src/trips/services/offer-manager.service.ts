@@ -598,12 +598,19 @@ export class OfferManagerService {
 
     this.logger.log(`Driver ${id} accepted trip ${tripId}`);
     this.clearOffer(id);
-    this.driverQueue.clearDriverQueue(
-      id,
-      `Accepted Trip ${tripId}\n\nClearing remaining queue`,
-    );
+    // R13: the rest of the queue is cleared only once PHP confirms the accept
+    // (confirmAccept). Clearing it here lost the driver's other offers
+    // whenever PHP refused or the driver lost the race.
 
     return { valid: true, tripId };
+  }
+
+  /** Called after PHP confirmed this driver's accept. */
+  confirmAccept(driverId: string | number, tripId: TripId): void {
+    this.driverQueue.clearDriverQueue(
+      String(driverId),
+      `Accepted Trip ${tripId}\n\nClearing remaining queue`,
+    );
   }
 
   cleanupDriver(driverId: string | number) {
