@@ -507,6 +507,40 @@ export class TripsGateway
     return { ok: true };
   }
 
+  /**
+   * The driver app emits DRIVER_OFFLINE when the driver switches offline, then
+   * closes the socket. It used to be ignored: the disconnect looked like a
+   * network drop, the driver sat in 'reconnecting' for the 30 s grace and kept
+   * its queue, so stale offers came back the next time it went online.
+   */
+  @SubscribeMessage(EVENTS.DRIVER_OFFLINE)
+  handleDriverOffline(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: { driverId?: string | number },
+  ): SocketAck {
+    const driverId = this.resolveDriverId(client, payload?.driverId);
+    if (!driverId) {
+      return { ok: false, message: 'Driver not registered' };
+    }
+
+    if (this.driverState.isOnTrip(driverId)) {
+      this.logger.warn(
+        `[offline] Driver ${driverId} went offline during trip ${this.driverState.getActiveTripId(driverId)} — keeping trip state`,
+      );
+      return { ok: true };
+    }
+
+    this.offerManager.clearOffer(driverId);
+    this.driverQueue.clearDriverQueue(driverId, 'Driver went offline');
+    this.disconnectGrace.cancelDriverCleanup(driverId);
+    this.driverState.setOffline(driverId);
+    // Forget this socket so the disconnect that follows is not treated as a drop.
+    this.connectionManager.removeDriverBySocketId(client.id);
+    this.offerManager.clearSocketOfferTracking(client.id);
+    this.logger.log(`[offline] Driver ${driverId} went offline (socket ${client.id})`);
+    return { ok: true };
+  }
+
   @SubscribeMessage(EVENTS.REGISTER_DRIVER)
   async handleRegisterDriver(
     @ConnectedSocket() client: Socket,

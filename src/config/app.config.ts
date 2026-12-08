@@ -42,8 +42,12 @@ export const TRIP_LOOKUP_CACHE_TTL_MS = 8 * 1000; // collapse burst getLiveTripD
 export const PENDING_TERMINAL_COOLDOWN_MS = 30 * 1000; // block stale restore after failed complete
 export const DRIVER_RECONNECT_WINDOW_MS = 5 * 60 * 1000; // emit DRIVER_RECONNECTED window
 
-export const SOCKET_PING_INTERVAL_MS = 15 * 1000;
-export const SOCKET_PING_TIMEOUT_MS = 30 * 1000;
+// F3: 15 s + 30 s meant up to ~45 s before a dead driver socket was noticed.
+// 10 s + 15 s keeps it under ~25 s; the 30 s reconnect grace is unchanged.
+export const SOCKET_PING_INTERVAL_MS =
+  Number(process.env.SOCKET_PING_INTERVAL_MS) || 10 * 1000;
+export const SOCKET_PING_TIMEOUT_MS =
+  Number(process.env.SOCKET_PING_TIMEOUT_MS) || 15 * 1000;
 
 /** Trip API status codes considered "active" for socket room rejoin */
 export const ACTIVE_TRIP_STATUSES = [2, 4] as const;
