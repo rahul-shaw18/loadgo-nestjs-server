@@ -1108,6 +1108,16 @@ export class TripsGateway
       return { ok: true, duplicate: true };
     }
 
+    // Older apps still send offer_timeout after INCOMING_TRIP_EXPIRED; the
+    // server already started the cooldown at its own expiry, so a second
+    // record would double the wait (30 s -> 60 s).
+    if (
+      payload.reason === 'offer_timeout' &&
+      this.rejectionCooldown.isHidden(driverId, normalizedTripId)
+    ) {
+      return { ok: true, duplicate: true };
+    }
+
     this.rejectionCooldown.recordRejection(
       driverId,
       normalizedTripId,

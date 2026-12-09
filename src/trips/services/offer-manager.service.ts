@@ -279,19 +279,6 @@ export class OfferManagerService {
           continue;
         }
 
-        if (
-          nextTrip.offerExpiresAt !== undefined &&
-          nextTrip.offerExpiresAt <= Date.now()
-        ) {
-          // Its window ran out while the driver was away (disconnect clears
-          // the timer); do not hand out another full window for it.
-          this.driverQueue.removeTripFromDriver(id, nextTrip.tripId);
-          this.logger.log(
-            `[DriverQueue] Driver ${id}\nTrip ${nextTrip.tripId}\nOffer window ended while away\n\nRemoving from queue...`,
-          );
-          continue;
-        }
-
         if (this.rejectionCooldown.isHidden(id, nextTrip.tripId)) {
           this.logger.log(
             `[DriverQueue] Driver ${id}\nTrip ${nextTrip.tripId}\nRejection cooldown active — deferring`,
@@ -462,6 +449,11 @@ export class OfferManagerService {
     delete this.activeOffers[id];
     // R16: remove the trip that expired, not whatever is at the queue front.
     this.driverQueue.removeTripFromDriver(id, offer.tripId);
+    // An ignored offer comes back after the same growing cooldown as a
+    // decline (30 s, 60 s, 110 s ...) while the trip is still searching.
+    // The app used to trigger this by sending TRIP_REJECTED offer_timeout;
+    // the server now does it itself so it no longer depends on the phone.
+    this.rejectionCooldown.recordRejection(id, offer.tripId, 'offer_timeout');
 
     if (this.driverState.canReceiveOffers(id)) {
       this.scheduleNextOffer(io, id, 'screen-timeout');

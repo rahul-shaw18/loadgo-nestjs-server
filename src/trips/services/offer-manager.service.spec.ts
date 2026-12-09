@@ -46,6 +46,7 @@ describe('OfferManagerService', () => {
       driverState,
       {
         isHidden: jest.fn().mockReturnValue(false),
+        recordRejection: jest.fn(),
       } as unknown as TripRejectionCooldownService,
       backendApi as unknown as BackendApiService,
       tripEventEmitter as unknown as TripEventEmitterService,

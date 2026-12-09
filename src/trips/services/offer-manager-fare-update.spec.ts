@@ -137,9 +137,8 @@ describe('OfferManagerService — fare update redispath', () => {
     expect(payload.screenTimeout).toBe(40);
   });
 
-  it('drops a trip whose window ended while the driver was away', async () => {
+  it('offers again with a fresh window when it ran out while the driver was away', async () => {
     driverQueue.ensureTripInQueue(72, 1183);
-    driverQueue.ensureTripInQueue(72, 1190);
     await service.advanceToNextOffer(io, 72, 'test');
 
     service.onDriverDisconnect(72);
@@ -148,8 +147,15 @@ describe('OfferManagerService — fare update redispath', () => {
     emit.mockClear();
     await service.recoverPendingOffersOnRegister(io, 72, 'socket-new');
 
-    expect(emit.mock.calls[0][1]).toMatchObject({ tripId: 1190, screenTimeout: 60 });
-    expect(driverQueue.hasTripInQueue(72, 1183)).toBe(false);
+    expect(emit.mock.calls[0][1]).toMatchObject({ tripId: 1183, screenTimeout: 60 });
+  });
+
+  it('starts the decline-style cooldown when an offer is ignored', async () => {
+    driverQueue.ensureTripInQueue(72, 1183);
+    await service.advanceToNextOffer(io, 72, 'test');
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(rejectionCooldown.isHidden(72, 1183)).toBe(true);
+    expect(rejectionCooldown.getRejectionCount(72, 1183)).toBe(1);
   });
 
   it('re-sends the showing offer to a new socket after a flap (R10)', async () => {
