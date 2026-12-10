@@ -3,6 +3,7 @@ import { Server } from 'socket.io';
 import {
   SCREEN_TIMER_MS,
   ROTATION_GAP_MS,
+  OFFER_PUSH_DEDUPE_MS,
   TRIP_STATUS,
 } from '../../config/app.config';
 import { EVENTS } from '../../config/events.constant';
@@ -134,6 +135,44 @@ export class OfferManagerService {
     this.offersSentOnSocket.delete(socketId);
   }
 
+  /** driver:trip -> when an offer push was last sent (see OFFER_PUSH_DEDUPE_MS). */
+  private readonly offerPushSentAt = new Map<string, number>();
+
+  private maybeSendOfferPush(
+    driverId: string,
+    queueEntry: QueueEntry,
+    now: number,
+    bgTimeLeft: number,
+  ): void {
+    for (const [key, at] of this.offerPushSentAt) {
+      if (now - at > OFFER_PUSH_DEDUPE_MS) {
+        this.offerPushSentAt.delete(key);
+      }
+    }
+    const key = `${driverId}:${tripIdKey(queueEntry.tripId)}`;
+    if (this.offerPushSentAt.has(key)) {
+      return;
+    }
+    this.offerPushSentAt.set(key, now);
+    const screenMs = Math.min(SCREEN_TIMER_MS, bgTimeLeft);
+    if (typeof this.backendApi.sendTripOfferPush !== 'function') {
+      return;
+    }
+    void this.backendApi
+      .sendTripOfferPush({
+        driverId,
+        tripId: queueEntry.tripId,
+        screenTimeout: Math.ceil(screenMs / 1000),
+        offerExpiresAt: now + screenMs,
+        serverNow: now,
+      })
+      .catch((error: Error) => {
+        this.logger.warn(
+          `[offer-push] driver ${driverId} trip ${tripIdKey(queueEntry.tripId)} threw: ${error.message}`,
+        );
+      });
+  }
+
   private emitIncomingTrip(
     io: Server,
     driverId: string,
@@ -151,6 +190,9 @@ export class OfferManagerService {
       options?.socketId ?? this.connectionManager.getDriverSocketId(driverId);
     if (!socketId) {
       this.logger.debug(`Driver ${driverId} is offline, skipping offer for now`);
+      // The trip stays queued for the driver; a push wakes a phone whose
+      // socket died (screen off, app swiped away) so it can reconnect.
+      this.maybeSendOfferPush(driverId, queueEntry, now, bgTimeLeft);
       return false;
     }
 
@@ -323,6 +365,9 @@ export class OfferManagerService {
           this.logger.debug(
             `[DriverQueue] Driver ${id} — ${trigger}: offline, queue preserved`,
           );
+          // Valid trip but no socket: wake the phone (once per driver+trip).
+          const now = Date.now();
+          this.maybeSendOfferPush(id, nextTrip, now, nextTrip.bgExpireAt - now);
           return;
         }
 

@@ -78,4 +78,9 @@ export const BACKEND_ENDPOINTS = {
   PATCH_DRIVER: process.env.BACKEND_PATCH_DRIVER_PATH || 'patchDriver.php',
   GET_LIVE_TRIP:
     process.env.BACKEND_GET_LIVE_TRIP_PATH || 'getLiveTripData.php',
+  SEND_TRIP_OFFER_PUSH:
+    process.env.BACKEND_SEND_TRIP_OFFER_PUSH_PATH || 'sendTripOfferPush.php',
 };
+
+/** Offer push to an online driver with no socket: once per driver+trip within this window. */
+export const OFFER_PUSH_DEDUPE_MS = 5 * 60 * 1000;

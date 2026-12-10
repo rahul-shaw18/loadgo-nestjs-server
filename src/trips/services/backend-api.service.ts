@@ -423,6 +423,37 @@ export class BackendApiService {
     return this.fetchActiveTrip({ userId });
   }
 
+  /**
+   * Asks PHP to send one high-priority INCOMING_TRIP data push to an online
+   * driver whose socket is not connected. Fire-and-forget: a failure only
+   * means the driver gets the offer when the socket comes back.
+   */
+  async sendTripOfferPush(params: {
+    driverId: string | number;
+    tripId: TripId;
+    screenTimeout: number;
+    offerExpiresAt: number;
+    serverNow: number;
+  }): Promise<boolean> {
+    const result = await this.request<{ sent?: boolean; reason?: string }>(
+      BACKEND_ENDPOINTS.SEND_TRIP_OFFER_PUSH,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          ...params,
+          driverId: Number(params.driverId),
+          tripId: Number(params.tripId),
+        }),
+      },
+    );
+    this.logger.log(
+      `[offer-push] driver ${params.driverId} trip ${tripIdKey(params.tripId)} -> ${
+        result.ok ? (result.data?.sent ? 'sent' : `not sent (${result.data?.reason ?? 'unknown'})`) : `failed HTTP ${result.status ?? 'none'}`
+      }`,
+    );
+    return Boolean(result.ok && result.data?.sent);
+  }
+
   async fetchTripStatus(tripId: TripId): Promise<number | null> {
     const cacheKey = tripIdKey(tripId);
     const cached = this.readCache(this.tripStatusCache, cacheKey);
