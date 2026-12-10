@@ -216,6 +216,16 @@ export class BackendApiService {
     return false;
   }
 
+  /** PHP's message for the last refused OTP of a trip, so the driver can be told why. */
+  private readonly otpRejections = new Map<string, string>();
+
+  takeOtpRejection(tripId: TripId): string | undefined {
+    const key = tripIdKey(tripId);
+    const message = this.otpRejections.get(key);
+    this.otpRejections.delete(key);
+    return message;
+  }
+
   async updateTripStatus(params: UpdateTripStatusParams): Promise<boolean> {
     const {
       tripId,
@@ -276,6 +286,10 @@ export class BackendApiService {
     );
 
     if (!result.ok) {
+      const phpMessage = (result.data as { message?: unknown } | undefined)?.message;
+      if (typeof phpMessage === 'string' && /otp/i.test(phpMessage)) {
+        this.otpRejections.set(tripIdKey(tripId), phpMessage);
+      }
       this.logger.warn(
         `[backend] updateTripStatus(${statusLabel}) failed for trip ${tripId} — ` +
           `request=${requestBody} response=${result.rawBody ?? JSON.stringify(result.data ?? null)}`,
