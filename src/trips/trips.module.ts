@@ -18,6 +18,8 @@ import { PendingTerminalService } from './services/pending-terminal.service';
 import { TripLifecycleLockService } from './services/trip-lifecycle-lock.service';
 import { TripAcceptanceCacheService } from './services/trip-acceptance-cache.service';
 import { TripRequestTimeoutService } from './services/trip-request-timeout.service';
+import { TripStatusRegistryService } from './services/trip-status-registry.service';
+import { SocketIdentityService } from './auth/socket-identity.service';
 
 @Module({
   controllers: [TripsController],
@@ -40,6 +42,8 @@ import { TripRequestTimeoutService } from './services/trip-request-timeout.servi
     TripLifecycleLockService,
     TripAcceptanceCacheService,
     TripRequestTimeoutService,
+    TripStatusRegistryService,
+    SocketIdentityService,
   ],
 })
 export class TripsModule {}

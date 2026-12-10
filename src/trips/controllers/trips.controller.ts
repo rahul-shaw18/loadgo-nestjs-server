@@ -1,9 +1,11 @@
 import {
+  BadRequestException,
   Controller,
   Post,
   Body,
   Logger,
   Res,
+  UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiTags, ApiOperation, ApiResponse, ApiBody } from '@nestjs/swagger';
@@ -21,6 +23,8 @@ import { NotifyNewTripDto, TripStatusUpdateDto } from '../dto/trip.dto';
 import { TripId } from '../utils/trip-id.util';
 import { EVENTS } from '../../config/events.constant';
 import { TripsGateway } from '../gateways/trips.gateway';
+import { TripStatusRegistryService } from '../services/trip-status-registry.service';
+import { SharedSecretGuard } from '../auth/shared-secret.guard';
 
 const STATUS = {
   REQUESTED: 1,
@@ -46,6 +50,7 @@ const STATUS_LABELS: Record<number, string> = {
 
 @ApiTags('Trips')
 @Controller()
+@UseGuards(SharedSecretGuard)
 export class TripsController {
   private readonly logger = new Logger(TripsController.name);
 
@@ -61,6 +66,7 @@ export class TripsController {
     private readonly acceptanceCache: TripAcceptanceCacheService,
     private readonly tripRequestTimeout: TripRequestTimeoutService,
     private readonly tripsGateway: TripsGateway,
+    private readonly statusRegistry: TripStatusRegistryService,
   ) {}
 
   private clearTripTrackingState(tripId: TripId) {
@@ -128,6 +134,7 @@ export class TripsController {
           : ''),
     );
     this.rejectionCooldown.clearAllForTrip(tripId);
+    this.statusRegistry.reset(tripId);
 
     drivers.forEach((driverId) => {
       void this.offerManager.dispatchTripToDriver(io, driverId, tripId, {
@@ -186,6 +193,26 @@ export class TripsController {
       if (this.tripRequestTimeout.isTerminal(tripId)) {
         this.logger.log(
           `[trip-status-update] Trip ${tripId} is terminal — ignoring status ${statusCode}`,
+        );
+        return { ok: true, duplicate: true };
+      }
+
+      if (!(statusCode in STATUS_LABELS) || statusCode === STATUS.REQUESTED) {
+        throw new BadRequestException({
+          ok: false,
+          message: `Invalid status code: ${statusCode}`,
+        });
+      }
+
+      // R5: PHP calls this endpoint from inside the PATCH that a socket handler
+      // sent, so the same change used to be broadcast twice; late or repeated
+      // callbacks also sent the customer backwards (TRIP_STARTED after
+      // TRIP_COMPLETED). PHP's update itself is never refused here; only the
+      // repeated broadcast is skipped.
+      const gate = this.statusRegistry.checkRemoteUpdate(tripId, statusCode);
+      if (!gate.broadcast) {
+        this.logger.log(
+          `[trip-status-update] Not broadcasting ${statusLabel} for trip ${tripId}: ${gate.reason}`,
         );
         return { ok: true, duplicate: true };
       }
@@ -327,15 +354,22 @@ export class TripsController {
           break;
         }
         default: {
-          return { ok: false, message: `Invalid status code: ${statusCode}` };
+          throw new BadRequestException({
+            ok: false,
+            message: `Invalid status code: ${statusCode}`,
+          });
         }
       }
 
+      this.statusRegistry.recordBroadcast(tripId, statusCode);
       this.logger.log(
         `[trip-status-update] Completed ${statusLabel} for trip ${tripId}`,
       );
       return { ok: true };
     } catch (error) {
+      if (error instanceof BadRequestException) {
+        throw error;
+      }
       this.logger.error(
         `[trip-status-update] Error: ${error.message}`,
         error.stack,
