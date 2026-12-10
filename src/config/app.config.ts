@@ -29,6 +29,12 @@ export const REJECTION_COOLDOWN_INITIAL_MS = 30 * 1000;
  */
 export const REJECTION_COOLDOWN_SECOND_MS = 60 * 1000;
 export const REJECTION_COOLDOWN_STEP_MS = 50 * 1000;
+// Re-offer after a cooldown: PHP status lookups per attempt, and how often to
+// look again while the driver cannot take offers (e.g. mid-reconnect).
+export const REOFFER_STATUS_LOOKUPS = 3;
+export const REOFFER_LOOKUP_RETRY_MS = 2 * 1000;
+export const REOFFER_RETRY_MS = 10 * 1000;
+export const REOFFER_MAX_ATTEMPTS = 6;
 
 /** Gradual per-driver-per-trip rejection cooldown in milliseconds */
 export function rejectionCooldownMsForCount(rejectionCount: number): number {

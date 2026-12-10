@@ -36,6 +36,10 @@ import {
   SOCKET_PING_INTERVAL_MS,
   SOCKET_PING_TIMEOUT_MS,
   TRIP_STATUS,
+  REOFFER_STATUS_LOOKUPS,
+  REOFFER_LOOKUP_RETRY_MS,
+  REOFFER_RETRY_MS,
+  REOFFER_MAX_ATTEMPTS,
 } from '../../config/app.config';
 import { normalizeTripId, TripId, tripIdKey, tripIdsEqual } from '../utils/trip-id.util';
 import {
@@ -284,21 +288,51 @@ export class TripsGateway
   private async handleRejectionCooldownExpired(
     driverId: string,
     tripId: TripId,
+    attempt = 1,
   ): Promise<void> {
-    const status = await this.backendApi.fetchTripStatus(tripId);
+    // One failed or slow PHP lookup used to drop the re-offer for good (QA
+    // trip 1462). Retry the lookup; if it is still unknown, re-queue anyway:
+    // validateTripForOffer checks the trip again before anything is sent.
+    let status: number | null = null;
+    for (let lookup = 1; lookup <= REOFFER_STATUS_LOOKUPS; lookup += 1) {
+      status = await this.backendApi.fetchTripStatus(tripId);
+      if (status !== null) {
+        break;
+      }
+      if (lookup < REOFFER_STATUS_LOOKUPS) {
+        await new Promise((resolve) => setTimeout(resolve, REOFFER_LOOKUP_RETRY_MS));
+      }
+    }
 
-    if (status !== TRIP_STATUS.REQUESTED) {
+    if (status !== null && status !== TRIP_STATUS.REQUESTED) {
       this.logger.log(
-        `[rejection-cooldown] Trip ${tripIdKey(tripId)} status is ${status ?? 'unknown'} — not re-adding for driver ${driverId}`,
+        `[rejection-cooldown] Trip ${tripIdKey(tripId)} status is ${status} — not re-adding for driver ${driverId}`,
       );
       return;
     }
 
     if (!this.driverState.canReceiveOffers(driverId)) {
-      this.logger.log(
-        `[rejection-cooldown] Driver ${driverId} cannot receive offers — skipping re-add for trip ${tripIdKey(tripId)}`,
-      );
+      // The driver may be mid-reconnect or finishing another offer; look again
+      // shortly instead of dropping the trip for this driver.
+      if (attempt < REOFFER_MAX_ATTEMPTS) {
+        this.logger.log(
+          `[rejection-cooldown] Driver ${driverId} cannot receive offers yet — retrying trip ${tripIdKey(tripId)} in ${REOFFER_RETRY_MS / 1000}s (attempt ${attempt})`,
+        );
+        setTimeout(() => {
+          void this.handleRejectionCooldownExpired(driverId, tripId, attempt + 1);
+        }, REOFFER_RETRY_MS);
+      } else {
+        this.logger.log(
+          `[rejection-cooldown] Driver ${driverId} cannot receive offers — giving up on trip ${tripIdKey(tripId)} after ${attempt} attempts`,
+        );
+      }
       return;
+    }
+
+    if (status === null) {
+      this.logger.warn(
+        `[rejection-cooldown] Trip ${tripIdKey(tripId)} status unknown after ${REOFFER_STATUS_LOOKUPS} lookups — re-queueing for driver ${driverId}; offer-time validation decides`,
+      );
     }
 
     const result = this.driverQueue.upsertTripToDriver(driverId, tripId);
