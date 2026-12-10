@@ -278,8 +278,11 @@ export class TripLifecycleService {
         return {
           ok: false,
           message:
-            this.backendApi.takeOtpRejection?.(params.tripId) ??
-            'Backend rejected status update',
+            this.backendApi.takeRefusal?.(params.tripId) ??
+            (params.status === TRIP_STATUS.STARTED ||
+            params.status === TRIP_STATUS.COMPLETED
+              ? 'The server could not update the trip. Please try again.'
+              : 'Backend rejected status update'),
           retryComplete: params.terminal === true,
           tripId: params.tripId,
         };

@@ -216,13 +216,13 @@ export class BackendApiService {
     return false;
   }
 
-  /** PHP's message for the last refused OTP of a trip, so the driver can be told why. */
-  private readonly otpRejections = new Map<string, string>();
+  /** PHP's reason for the last refused start/complete, so the driver can be told why. */
+  private readonly refusals = new Map<string, string>();
 
-  takeOtpRejection(tripId: TripId): string | undefined {
+  takeRefusal(tripId: TripId): string | undefined {
     const key = tripIdKey(tripId);
-    const message = this.otpRejections.get(key);
-    this.otpRejections.delete(key);
+    const message = this.refusals.get(key);
+    this.refusals.delete(key);
     return message;
   }
 
@@ -277,6 +277,8 @@ export class BackendApiService {
 
     const requestBody = JSON.stringify(body);
 
+    if (requiresCoordinates) this.refusals.delete(tripIdKey(tripId));
+
     const result = await this.request<Record<string, unknown>>(
       BACKEND_ENDPOINTS.PATCH_LIVE_TRIP,
       {
@@ -287,8 +289,13 @@ export class BackendApiService {
 
     if (!result.ok) {
       const phpMessage = (result.data as { message?: unknown } | undefined)?.message;
-      if (typeof phpMessage === 'string' && /otp/i.test(phpMessage)) {
-        this.otpRejections.set(tripIdKey(tripId), phpMessage);
+      // Only reasons the driver can act on. A 401 or 5xx is our fault, not theirs.
+      if (
+        requiresCoordinates &&
+        typeof phpMessage === 'string' &&
+        [400, 403, 404, 409, 429].includes(result.status ?? 0)
+      ) {
+        this.refusals.set(tripIdKey(tripId), phpMessage);
       }
       this.logger.warn(
         `[backend] updateTripStatus(${statusLabel}) failed for trip ${tripId} — ` +
