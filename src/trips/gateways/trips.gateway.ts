@@ -52,6 +52,31 @@ import {
   TripStartedSocketDto,
 } from '../dto/trip.dto';
 
+const MAX_SHARED_ETA_SECONDS = 6 * 60 * 60;
+const MAX_SHARED_REMAINING_METERS = 500 * 1000;
+const MAX_SHARED_ETA_AGE_MS = 2 * 60 * 1000;
+function sharedEtaFields(payload: {
+  etaSeconds?: unknown;
+  remainingMeters?: unknown;
+  etaAgeMs?: unknown;
+}): { etaSeconds?: number; remainingMeters?: number; etaAgeMs?: number } {
+  const eta = Number(payload?.etaSeconds);
+  const meters = Number(payload?.remainingMeters);
+  const age = Number(payload?.etaAgeMs);
+  if (
+    !Number.isFinite(eta) || eta < 0 || eta > MAX_SHARED_ETA_SECONDS ||
+    !Number.isFinite(meters) || meters < 0 || meters > MAX_SHARED_REMAINING_METERS ||
+    !Number.isFinite(age) || age < 0 || age > MAX_SHARED_ETA_AGE_MS
+  ) {
+    return {};
+  }
+  return {
+    etaSeconds: Math.round(eta),
+    remainingMeters: Math.round(meters),
+    etaAgeMs: Math.round(age),
+  };
+}
+
 @WebSocketGateway({
   cors: { origin: '*' },
   pingInterval: SOCKET_PING_INTERVAL_MS,
@@ -500,6 +525,9 @@ export class TripsGateway
       heading?: number;
       speed?: number;
       timestamp?: number;
+      etaSeconds?: number;
+      remainingMeters?: number;
+      etaAgeMs?: number;
     },
   ): { ok: boolean; message?: string } {
     const driverId = this.resolveDriverId(client);
@@ -551,6 +579,9 @@ export class TripsGateway
       ...(payload.heading !== undefined && { heading: Number(payload.heading) }),
       ...(payload.speed !== undefined && { speed: Number(payload.speed) }),
       timestamp: payload.timestamp ?? now,
+      // F7 shared ETA: the driver's own ETA, passed through so the customer
+      // shows the same numbers. Dropped if it is not a sane number.
+      ...sharedEtaFields(payload),
     };
 
     this.logger.log(
