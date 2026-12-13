@@ -51,9 +51,7 @@ export function resolveBackendEnv(
   const legacy = (env.BACKEND_URL ?? '').trim();
   if (legacy) {
     return {
-      appEnv: legacy.startsWith(LIVE_BACKEND_URL.slice(0, -1))
-        ? 'live'
-        : 'test',
+      appEnv: labelForUrl(legacy),
       baseUrl: withTrailingSlash(legacy),
       source: 'BACKEND_URL',
       branch,
