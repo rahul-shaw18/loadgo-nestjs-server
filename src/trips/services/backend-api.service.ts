@@ -70,7 +70,9 @@ export class BackendApiService {
   invalidateTripCache(tripId: TripId): void {
     this.tripStatusCache.delete(tripIdKey(tripId));
     this.participantLookupCache.clear();
-    this.logger.debug(`Invalidated trip lookup cache for trip ${tripIdKey(tripId)}`);
+    this.logger.debug(
+      `Invalidated trip lookup cache for trip ${tripIdKey(tripId)}`,
+    );
   }
 
   private readCache<T>(
@@ -139,7 +141,12 @@ export class BackendApiService {
         this.logger.warn(
           `${path} returned HTTP ${res.status}: ${responseText || '(empty)'}`,
         );
-        return { ok: false, status: res.status, data: parsed, rawBody: responseText };
+        return {
+          ok: false,
+          status: res.status,
+          data: parsed,
+          rawBody: responseText,
+        };
       }
 
       if (!responseText) {
@@ -323,10 +330,8 @@ export class BackendApiService {
     const activeTripId = parseActiveTripId(result.data, query);
     this.writeCache(this.participantLookupCache, cacheKey, activeTripId);
     if (activeTripId) {
-      const trips = Array.isArray(
-        (result.data as Record<string, unknown>).data,
-      )
-        ? (result.data as Record<string, unknown>).data
+      const trips = Array.isArray(result.data.data)
+        ? result.data.data
         : [result.data];
       const matched = (trips as LiveTripRecord[]).find((trip) => {
         const tripId =

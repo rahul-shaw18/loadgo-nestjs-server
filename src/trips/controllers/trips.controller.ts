@@ -1,10 +1,4 @@
-import {
-  Controller,
-  Post,
-  Body,
-  Logger,
-  Res,
-} from '@nestjs/common';
+import { Controller, Post, Body, Logger, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiTags, ApiOperation, ApiResponse, ApiBody } from '@nestjs/swagger';
 import { DriverQueueService } from '../services/driver-queue.service';
@@ -336,9 +330,10 @@ export class TripsController {
       );
       return { ok: true };
     } catch (error) {
+      const err = error as Error;
       this.logger.error(
-        `[trip-status-update] Error: ${error.message}`,
-        error.stack,
+        `[trip-status-update] Error: ${err.message}`,
+        err.stack,
       );
       return {
         ok: false,

@@ -32,7 +32,9 @@ export function rejectionCooldownMsForCount(rejectionCount: number): number {
   if (count === 2) {
     return REJECTION_COOLDOWN_SECOND_MS;
   }
-  return REJECTION_COOLDOWN_SECOND_MS + (count - 2) * REJECTION_COOLDOWN_STEP_MS;
+  return (
+    REJECTION_COOLDOWN_SECOND_MS + (count - 2) * REJECTION_COOLDOWN_STEP_MS
+  );
 }
 export const TRIP_LOOKUP_CACHE_TTL_MS = 8 * 1000; // collapse burst getLiveTripData calls
 export const PENDING_TERMINAL_COOLDOWN_MS = 30 * 1000; // block stale restore after failed complete

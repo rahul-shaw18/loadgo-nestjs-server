@@ -25,7 +25,9 @@ export class TripRejectionCooldownService implements OnModuleDestroy {
     return `${String(driverId)}:${tripIdKey(tripId)}`;
   }
 
-  private parseKey(mapKey: string): { driverId: string; tripId: string } | null {
+  private parseKey(
+    mapKey: string,
+  ): { driverId: string; tripId: string } | null {
     const idx = mapKey.indexOf(':');
     if (idx <= 0) {
       return null;

@@ -124,7 +124,9 @@ export class OfferManagerService {
   }
 
   hasOfferSentOnSocket(socketId: string, tripId: TripId): boolean {
-    return this.offersSentOnSocket.get(socketId)?.has(tripIdKey(tripId)) ?? false;
+    return (
+      this.offersSentOnSocket.get(socketId)?.has(tripIdKey(tripId)) ?? false
+    );
   }
 
   clearSocketOfferTracking(socketId: string): void {
@@ -147,7 +149,9 @@ export class OfferManagerService {
     const socketId =
       options?.socketId ?? this.connectionManager.getDriverSocketId(driverId);
     if (!socketId) {
-      this.logger.debug(`Driver ${driverId} is offline, skipping offer for now`);
+      this.logger.debug(
+        `Driver ${driverId} is offline, skipping offer for now`,
+      );
       return false;
     }
 
@@ -156,7 +160,7 @@ export class OfferManagerService {
     this.clearOffer(driverId);
 
     const screenTimerId = setTimeout(() => {
-      void this.onScreenTimeout(io, driverId);
+      this.onScreenTimeout(io, driverId);
     }, effectiveScreenMs);
 
     this.activeOffers[driverId] = {
@@ -312,7 +316,11 @@ export class OfferManagerService {
     void this.advanceToNextOffer(io, driverId, 'offer-next');
   }
 
-  scheduleNextOffer(io: Server, driverId: string | number, trigger: string): void {
+  scheduleNextOffer(
+    io: Server,
+    driverId: string | number,
+    trigger: string,
+  ): void {
     setTimeout(() => {
       void this.advanceToNextOffer(io, driverId, trigger);
     }, ROTATION_GAP_MS);
@@ -340,9 +348,7 @@ export class OfferManagerService {
       return;
     }
 
-    this.logger.log(
-      `[driver-recovery] Found ${queueSize} queued offer(s)`,
-    );
+    this.logger.log(`[driver-recovery] Found ${queueSize} queued offer(s)`);
     this.driverQueue.logQueueState(id, 'Reconnect — restoring queue');
 
     const nextTrip = this.driverQueue.getNextTrip(id);
@@ -362,7 +368,7 @@ export class OfferManagerService {
     this.logger.log(`[driver-recovery] Recovery complete`);
   }
 
-  private async onScreenTimeout(io: Server, driverId: string | number) {
+  private onScreenTimeout(io: Server, driverId: string | number) {
     const id = String(driverId);
     const offer = this.activeOffers[id];
     if (!offer) return;
@@ -462,9 +468,7 @@ export class OfferManagerService {
     const context = options?.context ?? 'dispatch';
 
     if (!this.driverState.canReceiveOffers(id)) {
-      this.logger.log(
-        `[${context}] Skipping driver ${id} — on active trip`,
-      );
+      this.logger.log(`[${context}] Skipping driver ${id} — on active trip`);
       return 'skipped';
     }
 
@@ -588,8 +592,7 @@ export class OfferManagerService {
   ): { valid: boolean; tripId: TripId | null } {
     const id = String(driverId);
     const offer = this.activeOffers[id];
-    const activeOfferValid =
-      !!offer && tripIdsEqual(offer.tripId, tripId);
+    const activeOfferValid = !!offer && tripIdsEqual(offer.tripId, tripId);
     const inQueue = this.driverQueue.hasTripInQueue(id, tripId);
 
     if (!activeOfferValid && !inQueue) {

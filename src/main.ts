@@ -22,8 +22,8 @@ async function bootstrap() {
     .setTitle('LoadGo Realtime Server')
     .setDescription(
       'Real-time trip assignment engine — manages driver offer queues, ' +
-      'screen timers, and Socket.IO room-based trip lifecycle events. ' +
-      'Called by the LoadGo main backend to notify drivers and update trip status.',
+        'screen timers, and Socket.IO room-based trip lifecycle events. ' +
+        'Called by the LoadGo main backend to notify drivers and update trip status.',
     )
     .setVersion('1.0')
     .addTag('Health', 'Server health check')

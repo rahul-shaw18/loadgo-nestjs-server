@@ -4,7 +4,10 @@ import { TripId, tripIdKey } from '../utils/trip-id.util';
 
 @Injectable()
 export class LocationCacheService {
-  private readonly lastLocationByTrip = new Map<string, DriverLocationPayload>();
+  private readonly lastLocationByTrip = new Map<
+    string,
+    DriverLocationPayload
+  >();
 
   set(tripId: TripId, location: DriverLocationPayload): void {
     this.lastLocationByTrip.set(tripIdKey(tripId), location);

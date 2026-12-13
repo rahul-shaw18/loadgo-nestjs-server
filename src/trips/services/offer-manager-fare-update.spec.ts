@@ -62,7 +62,7 @@ describe('OfferManagerService — fare update redispath', () => {
       tripId: 1183,
       screenTimeout: 60,
     });
-    expect(emit.mock.calls[0][1]).not.toHaveProperty('fare');
+    expect((emit.mock.calls[0] as unknown[])[1]).not.toHaveProperty('fare');
   });
 
   it('re-adds a previously rejected driver after cooldown reset', async () => {

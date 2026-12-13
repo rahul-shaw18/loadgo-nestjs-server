@@ -47,11 +47,7 @@ export class TripEventEmitterService {
     const resolvedUserId = userId ?? participants?.userId;
 
     if (resolvedDriverId) {
-      this.connectionManager.joinDriverToTripRoom(
-        io,
-        resolvedDriverId,
-        tripId,
-      );
+      this.connectionManager.joinDriverToTripRoom(io, resolvedDriverId, tripId);
     }
 
     if (resolvedUserId) {
@@ -164,9 +160,10 @@ export class TripEventEmitterService {
     const excluded = new Set(
       (options?.excludeDriverIds ?? []).map((id) => String(id)),
     );
-    const pool = this.getTripPoolDriverIds(tripId, options?.poolDriverIds).filter(
-      (driverId) => !excluded.has(driverId),
-    );
+    const pool = this.getTripPoolDriverIds(
+      tripId,
+      options?.poolDriverIds,
+    ).filter((driverId) => !excluded.has(driverId));
 
     this.logger.log(
       `[${context}] Emitting ${event} → pool drivers for trip ${tripIdKey(tripId)}: [${pool.join(', ') || 'none'}]`,
