@@ -20,6 +20,10 @@ function withTrailingSlash(url: string): string {
   return url.endsWith('/') ? url : `${url}/`;
 }
 
+function labelForUrl(url: string): AppEnv {
+  return withTrailingSlash(url) === LIVE_BACKEND_URL ? 'live' : 'test';
+}
+
 /**
  * Precedence:
  *  1. PHP_API_BASE_URL  explicit URL override
@@ -37,9 +41,7 @@ export function resolveBackendEnv(
   const explicit = (env.PHP_API_BASE_URL ?? '').trim();
   if (explicit) {
     return {
-      appEnv: explicit.startsWith(LIVE_BACKEND_URL.slice(0, -1))
-        ? 'live'
-        : 'test',
+      appEnv: labelForUrl(explicit),
       baseUrl: withTrailingSlash(explicit),
       source: 'PHP_API_BASE_URL',
       branch,

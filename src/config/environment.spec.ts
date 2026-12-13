@@ -48,4 +48,10 @@ describe('resolveBackendEnv', () => {
       resolveBackendEnv({ BACKEND_URL: 'https://loadgo.in/loadgo' }),
     ).toMatchObject({ baseUrl: LIVE_BACKEND_URL, appEnv: 'live' });
   });
+
+  it('labels the test URL as test when given explicitly', () => {
+    expect(
+      resolveBackendEnv({ BACKEND_URL: 'https://loadgo.in/loadgotest/' }),
+    ).toMatchObject({ appEnv: 'test', baseUrl: TEST_BACKEND_URL });
+  });
 });

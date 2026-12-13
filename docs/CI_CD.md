@@ -43,13 +43,17 @@ None needed in GitHub. On Render (names only): `PORT` (set by Render), `BACKEND_
 
 1. Test service (`loadgo-nestjs-test`): Settings -> Build & Deploy -> Branch = `staging`, Auto-Deploy = On Commit.
 2. Live service (`loadgo-nestjs-server`): Branch = `main`, Auto-Deploy = On Commit.
-3. On both services, open Environment and delete `BACKEND_URL`, `PHP_API_BASE_URL` and `APP_ENV`
-   if present. Any of them overrides the branch. The startup log line shows which source won.
-4. Order matters: `main` was cut before this change. Switch the live service to `main` only after
+3. Order matters: `main` was cut before this change. Switch the live service to `main` only after
    `staging` has been merged into `main`. Otherwise it runs code whose default is the TEST API.
    As a stopgap, set `BACKEND_URL=https://loadgo.in/loadgo/` on the live service.
+4. On both services, open Environment and delete `BACKEND_URL`, `PHP_API_BASE_URL` and `APP_ENV`
+   if present. Any of them overrides the branch. The startup log line shows which source won.
+5. After the first deploy, check the startup log line on both services to confirm `RENDER_GIT_BRANCH` is present.
 
 ## Lint
 
-All lint errors were fixed in code. No ESLint rule was relaxed. Warnings remain
+All lint errors were fixed in code. No ESLint rule was relaxed. Two tiny behaviour changes came
+from `no-base-to-string` fixes in `trip-record.util.ts`: fare extraction skips non-primitive values
+instead of returning `'[object Object]'`, and a status given as a one-element array no longer
+matches a text label. The stale `test/app.e2e-spec.ts` scaffold is left out of CI. Warnings remain
 (unsafe `any` use and floating promises) and do not fail CI.
