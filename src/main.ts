@@ -2,6 +2,11 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+import {
+  BACKEND_BASE_URL,
+  BACKEND_SERVICE_TOKEN,
+  RESOLVED_ENV,
+} from './config/app.config';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -35,6 +40,12 @@ async function bootstrap() {
   await app.listen(process.env.PORT ?? 3000);
 
   const port = process.env.PORT ?? 3000;
+  console.log(
+    `Environment: ${RESOLVED_ENV.appEnv} (source: ${RESOLVED_ENV.source}, ` +
+      `branch: ${RESOLVED_ENV.branch || 'n/a'})`,
+  );
+  console.log(`PHP API base URL: ${BACKEND_BASE_URL}`);
+  console.log(`Service token: ${BACKEND_SERVICE_TOKEN ? 'set' : 'unset'}`);
   console.log(`Realtime Server running on port ${port}`);
   console.log(`Health check: http://localhost:${port}/health`);
   console.log(`Swagger docs: http://localhost:${port}/api-docs`);

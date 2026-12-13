@@ -1,7 +1,10 @@
 // ─── Server Configuration ─────────────────────────────────────────────────────
 
-export const BACKEND_BASE_URL =
-  process.env.BACKEND_URL || 'https://loadgo.in/loadgotest/';
+import { resolveBackendEnv } from './environment';
+
+/** Resolved once at startup from the git branch (see environment.ts). */
+export const RESOLVED_ENV = resolveBackendEnv();
+export const BACKEND_BASE_URL = RESOLVED_ENV.baseUrl;
 
 /** Optional service JWT for server-to-server PHP API calls */
 export const BACKEND_SERVICE_TOKEN = process.env.BACKEND_SERVICE_TOKEN || '';
