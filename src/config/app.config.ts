@@ -1,7 +1,10 @@
 // ─── Server Configuration ─────────────────────────────────────────────────────
 
-export const BACKEND_BASE_URL =
-  process.env.BACKEND_URL || 'https://loadgo.in/loadgotest/';
+import { resolveBackendEnv } from './environment';
+
+/** Resolved once at startup from the git branch (see environment.ts). */
+export const RESOLVED_ENV = resolveBackendEnv();
+export const BACKEND_BASE_URL = RESOLVED_ENV.baseUrl;
 
 /** Optional service JWT for server-to-server PHP API calls */
 export const BACKEND_SERVICE_TOKEN = process.env.BACKEND_SERVICE_TOKEN || '';
@@ -32,7 +35,9 @@ export function rejectionCooldownMsForCount(rejectionCount: number): number {
   if (count === 2) {
     return REJECTION_COOLDOWN_SECOND_MS;
   }
-  return REJECTION_COOLDOWN_SECOND_MS + (count - 2) * REJECTION_COOLDOWN_STEP_MS;
+  return (
+    REJECTION_COOLDOWN_SECOND_MS + (count - 2) * REJECTION_COOLDOWN_STEP_MS
+  );
 }
 export const TRIP_LOOKUP_CACHE_TTL_MS = 8 * 1000; // collapse burst getLiveTripData calls
 export const PENDING_TERMINAL_COOLDOWN_MS = 30 * 1000; // block stale restore after failed complete

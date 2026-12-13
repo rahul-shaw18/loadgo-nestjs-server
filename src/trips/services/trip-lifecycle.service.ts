@@ -286,7 +286,9 @@ export class TripLifecycleService {
     }
 
     try {
-      if (await this.isStatusAlreadyApplied(params.tripId, TRIP_STATUS.ACCEPTED)) {
+      if (
+        await this.isStatusAlreadyApplied(params.tripId, TRIP_STATUS.ACCEPTED)
+      ) {
         this.logger.log(
           `[${params.context}] TRIP_ACCEPTED ignored trip ${params.tripId} — already accepted`,
         );
@@ -311,7 +313,11 @@ export class TripLifecycleService {
 
       this.pendingTerminal.clearAttempt(params.driverId, params.tripId);
       this.disconnectTracker.clearDisconnectFlag(params.driverId);
-      this.driverState.setOnTrip(params.driverId, params.tripId, params.vehicleNo);
+      this.driverState.setOnTrip(
+        params.driverId,
+        params.tripId,
+        params.vehicleNo,
+      );
       this.connectionManager.joinSocketToTripRoom(client, params.tripId);
       this.tripParticipants.setDriver(params.tripId, params.driverId);
       this.rejectionCooldown.clearAllForTrip(params.tripId);
@@ -414,7 +420,9 @@ export class TripLifecycleService {
             driverId: assigneeDriverId,
             poolDriverIds: this.tripEventEmitter.getTripPoolDriverIds(
               params.tripId,
-              this.offerManager.getDriverIdsWithActiveOfferForTrip(params.tripId),
+              this.offerManager.getDriverIdsWithActiveOfferForTrip(
+                params.tripId,
+              ),
             ),
           },
         );

@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { BACKGROUND_TIMER_MS } from '../../config/app.config';
-import { TripId, tripIdKey, tripIdsEqual } from '../utils/trip-id.util';
+import { TripId, tripIdsEqual } from '../utils/trip-id.util';
 
 export interface QueueEntry {
   tripId: TripId;
@@ -72,7 +72,9 @@ export class DriverQueueService {
       this.driverQueues[id] = [];
     }
 
-    if (this.driverQueues[id].some((entry) => tripIdsEqual(entry.tripId, tripId))) {
+    if (
+      this.driverQueues[id].some((entry) => tripIdsEqual(entry.tripId, tripId))
+    ) {
       this.logger.log(
         `[DriverQueue] Driver ${id}\nTrip already queued\n\nLeaving existing entry unchanged\nTrip: ${tripId}`,
       );
@@ -102,14 +104,12 @@ export class DriverQueueService {
     return this.ensureTripInQueue(driverId, tripId);
   }
 
-  getQueueEntry(
-    driverId: string | number,
-    tripId: TripId,
-  ): QueueEntry | null {
+  getQueueEntry(driverId: string | number, tripId: TripId): QueueEntry | null {
     const id = String(driverId);
     return (
-      this.driverQueues[id]?.find((entry) => tripIdsEqual(entry.tripId, tripId)) ??
-      null
+      this.driverQueues[id]?.find((entry) =>
+        tripIdsEqual(entry.tripId, tripId),
+      ) ?? null
     );
   }
 
@@ -208,7 +208,9 @@ export class DriverQueueService {
   hasTripInQueue(driverId: string | number, tripId: TripId): boolean {
     const id = String(driverId);
     if (!this.driverQueues[id]) return false;
-    return this.driverQueues[id].some((entry) => tripIdsEqual(entry.tripId, tripId));
+    return this.driverQueues[id].some((entry) =>
+      tripIdsEqual(entry.tripId, tripId),
+    );
   }
 
   clearDriverQueue(driverId: string | number, reason?: string): void {
@@ -231,7 +233,9 @@ export class DriverQueueService {
     return Object.keys(this.driverQueues).filter(
       (driverId) =>
         this.driverQueues[driverId] &&
-        this.driverQueues[driverId].some((entry) => tripIdsEqual(entry.tripId, tripId)),
+        this.driverQueues[driverId].some((entry) =>
+          tripIdsEqual(entry.tripId, tripId),
+        ),
     );
   }
 }

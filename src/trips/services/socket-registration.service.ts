@@ -23,7 +23,12 @@ export class SocketRegistrationService {
     tripId: TripId | null | undefined,
     skipTripRestore: boolean,
   ): boolean {
-    return this.isDuplicate(socketId, String(driverId), tripId, skipTripRestore);
+    return this.isDuplicate(
+      socketId,
+      String(driverId),
+      tripId,
+      skipTripRestore,
+    );
   }
 
   isDuplicateUserRegister(

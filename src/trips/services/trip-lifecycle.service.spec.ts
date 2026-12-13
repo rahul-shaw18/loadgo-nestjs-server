@@ -1,3 +1,4 @@
+import type { Server, Socket } from 'socket.io';
 import { TripLifecycleService } from './trip-lifecycle.service';
 import { ConnectionManagerService } from './connection-manager.service';
 import { TripParticipantsService } from './trip-participants.service';
@@ -19,20 +20,24 @@ describe('TripLifecycleService', () => {
   let driverState: DriverStateService;
   let tripParticipants: TripParticipantsService;
   let acceptanceCache: TripAcceptanceCacheService;
-  let backendApi: jest.Mocked<Pick<BackendApiService, 'updateTripStatus' | 'fetchTripStatus'>>;
+  let backendApi: jest.Mocked<
+    Pick<BackendApiService, 'updateTripStatus' | 'fetchTripStatus'>
+  >;
   let offerManager: jest.Mocked<
     Pick<
       OfferManagerService,
       'clearAllOffersForTrip' | 'getDriverIdsWithActiveOfferForTrip'
     >
   >;
-  let lifecycleLock: jest.Mocked<Pick<TripLifecycleLockService, 'tryAcquire' | 'release'>>;
+  let lifecycleLock: jest.Mocked<
+    Pick<TripLifecycleLockService, 'tryAcquire' | 'release'>
+  >;
 
-  const io = {} as any;
+  const io = {} as unknown as Server;
   const client = {
     id: 'socket-1',
     rooms: new Set(['trip_882']),
-  } as any;
+  } as unknown as Socket;
 
   beforeEach(() => {
     driverState = new DriverStateService();

@@ -12,7 +12,11 @@ export function normalizeTripId(id: unknown): TripId | null {
     }
 
     const asNumber = Number(trimmed);
-    if (Number.isFinite(asNumber) && asNumber > 0 && String(asNumber) === trimmed) {
+    if (
+      Number.isFinite(asNumber) &&
+      asNumber > 0 &&
+      String(asNumber) === trimmed
+    ) {
       return asNumber;
     }
 

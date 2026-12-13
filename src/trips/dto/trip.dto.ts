@@ -1,4 +1,10 @@
-import { IsArray, IsNotEmpty, IsNumber, IsOptional, IsString } from 'class-validator';
+import {
+  IsArray,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+} from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class NotifyNewTripDto {
@@ -18,7 +24,7 @@ export class NotifyNewTripDto {
   @IsArray()
   @IsNotEmpty()
   drivers: (string | number)[];
-  
+
   @ApiPropertyOptional({
     description: 'User ID of the customer who created the trip',
     example: 'U1',
@@ -80,7 +86,10 @@ export class DriverLocationDto {
   @IsNotEmpty()
   longitude: number;
 
-  @ApiPropertyOptional({ description: 'Heading in degrees (0–360)', example: 90 })
+  @ApiPropertyOptional({
+    description: 'Heading in degrees (0–360)',
+    example: 90,
+  })
   @IsOptional()
   @IsNumber()
   heading?: number;
@@ -104,7 +113,9 @@ export class TripStartedSocketDto {
   @IsNotEmpty()
   tripId: number | string;
 
-  @ApiPropertyOptional({ description: 'Driver ID (resolved from socket if omitted)' })
+  @ApiPropertyOptional({
+    description: 'Driver ID (resolved from socket if omitted)',
+  })
   @IsOptional()
   driverId?: string | number;
 
@@ -133,7 +144,9 @@ export class TripCompletedSocketDto {
   @IsNotEmpty()
   tripId: number | string;
 
-  @ApiPropertyOptional({ description: 'Driver ID (resolved from socket if omitted)' })
+  @ApiPropertyOptional({
+    description: 'Driver ID (resolved from socket if omitted)',
+  })
   @IsOptional()
   driverId?: string | number;
 
@@ -147,7 +160,10 @@ export class TripCompletedSocketDto {
   @IsString()
   driversFeedback?: string;
 
-  @ApiPropertyOptional({ description: 'User rating provided by driver', example: 5 })
+  @ApiPropertyOptional({
+    description: 'User rating provided by driver',
+    example: 5,
+  })
   @IsOptional()
   @IsNumber()
   feedbackUsersRating?: number;

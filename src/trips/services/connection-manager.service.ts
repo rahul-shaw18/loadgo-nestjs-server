@@ -155,16 +155,16 @@ export class ConnectionManagerService {
 
     const room = this.tripRoom(tripId);
     if (joinRoomIfNeeded(socket, room)) {
-      this.logger.log(`User ${userId} joined room ${room} (socket: ${socketId})`);
+      this.logger.log(
+        `User ${userId} joined room ${room} (socket: ${socketId})`,
+      );
     }
   }
 
   joinSocketToTripRoom(socket: Socket, tripId: string | number): void {
     const room = this.tripRoom(tripId);
     if (joinRoomIfNeeded(socket, room)) {
-      this.logger.log(
-        `Socket ${socket.id} joined room ${room}`,
-      );
+      this.logger.log(`Socket ${socket.id} joined room ${room}`);
     }
   }
 

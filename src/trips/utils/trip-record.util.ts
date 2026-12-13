@@ -16,16 +16,13 @@ const DRIVER_FIELDS = [
   'assigned_driver_id',
 ] as const;
 
-const USER_FIELDS = [
-  'userId',
-  'user_id',
-  'customerId',
-  'customer_id',
-] as const;
+const USER_FIELDS = ['userId', 'user_id', 'customerId', 'customer_id'] as const;
 
 const TRIP_ID_FIELDS = ['tripId', 'trip_id', 'id', 'liveTripId'] as const;
 
-export function parseTripStatus(record: Record<string, unknown>): number | null {
+export function parseTripStatus(
+  record: Record<string, unknown>,
+): number | null {
   for (const field of STATUS_FIELDS) {
     const raw = record[field];
     if (raw === undefined || raw === null || raw === '') {
@@ -37,7 +34,7 @@ export function parseTripStatus(record: Record<string, unknown>): number | null 
       return asNumber;
     }
 
-    const label = String(raw).toLowerCase();
+    const label = typeof raw === 'string' ? raw.toLowerCase() : '';
     if (
       label === 'requested' ||
       label === 'pending' ||
@@ -242,7 +239,9 @@ export function extractTripFare(
       if (Number.isFinite(asNumber)) {
         return asNumber;
       }
-      return String(raw);
+      if (typeof raw === 'string') {
+        return raw;
+      }
     }
   }
 
