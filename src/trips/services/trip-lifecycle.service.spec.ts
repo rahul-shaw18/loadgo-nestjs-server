@@ -143,4 +143,46 @@ describe('TripLifecycleService', () => {
     expect(driverState.canReceiveOffers(driverId)).toBe(true);
     expect(driverState.getActiveTripId(driverId)).toBeNull();
   });
+
+  // getLiveTripData.php?tripId= also returns finished trips.
+  it.each([
+    ['start of a cancelled trip', 6, TRIP_STATUS.STARTED, false],
+    ['complete of an expired trip', 8, TRIP_STATUS.COMPLETED, false],
+    ['start of a completed trip', 5, TRIP_STATUS.STARTED, false],
+    ['repeated complete', 5, TRIP_STATUS.COMPLETED, true],
+    ['repeated start', 4, TRIP_STATUS.STARTED, true],
+    ['start of an assigned trip', 2, TRIP_STATUS.STARTED, false],
+  ])('%s: status %i → %i', async (_name, current, target, duplicate) => {
+    backendApi.fetchTripStatus.mockResolvedValue(current);
+    backendApi.updateTripStatus.mockResolvedValue(false);
+
+    const result = await service.processDriverLifecycle(io, client, {
+      event: EVENTS.TRIP_STARTED,
+      status: target,
+      tripId: 882,
+      driverId: '93',
+      broadcastPayload: { tripId: 882 },
+      context: 'test-finished-trip',
+    });
+
+    expect(result.duplicate === true).toBe(duplicate);
+    expect(result.ok).toBe(duplicate);
+    expect(backendApi.updateTripStatus).toHaveBeenCalledTimes(
+      duplicate ? 0 : 1,
+    );
+  });
+
+  it('does not report an accept as done on a completed trip', async () => {
+    backendApi.fetchTripStatus.mockResolvedValue(TRIP_STATUS.COMPLETED);
+    backendApi.updateTripStatus.mockResolvedValue(false);
+
+    const result = await service.processAcceptLifecycle(io, client, {
+      tripId: 882,
+      driverId: '93',
+      broadcastPayload: { tripId: 882 },
+      context: 'test-accept-finished',
+    });
+
+    expect(result.ok).toBe(false);
+  });
 });

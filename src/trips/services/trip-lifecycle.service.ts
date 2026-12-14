@@ -137,7 +137,14 @@ export class TripLifecycleService {
       return false;
     }
 
-    return currentStatus >= targetStatus;
+    // The lookup also returns finished trips. "Further along" only counts while
+    // the trip is still live; a finished trip counts only for the same status.
+    // Otherwise send the PATCH and let PHP refuse it, so an app never gets a
+    // success for a completed, cancelled or expired trip it did not finish.
+    return (
+      currentStatus === targetStatus ||
+      (currentStatus <= TRIP_STATUS.STARTED && currentStatus > targetStatus)
+    );
   }
 
   async processDriverLifecycle(

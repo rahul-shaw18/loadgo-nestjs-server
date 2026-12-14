@@ -14,6 +14,12 @@ import {
   parseTripStatus,
 } from '../utils/trip-record.util';
 
+/** getLiveTripData.php reads ?tripId=; `id` is kept for older PHP. */
+export function tripLookupQuery(tripId: TripId): string {
+  const id = encodeURIComponent(String(tripId));
+  return `tripId=${id}&id=${id}`;
+}
+
 export interface DriverLocationPayload {
   tripId: TripId;
   driverId: string | number;
@@ -372,7 +378,7 @@ export class BackendApiService {
       return cached;
     }
 
-    const param = `id=${encodeURIComponent(String(tripId))}`;
+    const param = tripLookupQuery(tripId);
 
     const result = await this.request<Record<string, unknown>>(
       `${BACKEND_ENDPOINTS.GET_LIVE_TRIP}?${param}`,
@@ -404,7 +410,7 @@ export class BackendApiService {
     // Bypass status cache so fare updates are visible immediately.
     this.tripStatusCache.delete(tripIdKey(tripId));
 
-    const param = `id=${encodeURIComponent(String(tripId))}`;
+    const param = tripLookupQuery(tripId);
     const result = await this.request<Record<string, unknown>>(
       `${BACKEND_ENDPOINTS.GET_LIVE_TRIP}?${param}`,
       { method: 'GET' },
