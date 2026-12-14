@@ -737,6 +737,23 @@ sequenceDiagram
 
 ---
 
+#### `POST /driver-arrived`
+
+Called by PHP (`patchTripArrival.php`) after the first "Arrived at pickup / drop".
+Trip status does not change.
+
+- Body: `tripId` (number) and `milestone` (`arrived_pickup` | `arrived_drop`) are
+  required; `userId`, `driverId`, `stage`, `arrivedAt(Ms)`, `statusTimestampsMs`,
+  `waitingConfig`, `waiting`, `server_now(_ms)` are passed through to the apps.
+- Emits `DRIVER_ARRIVED_PICKUP` / `DRIVER_ARRIVED_DROP` (same body) to the trip
+  room: the customer and the assigned driver. Offline apps refetch the trip.
+- Answers `200 { "ok": true }`.
+- `X-LoadGo-Secret` is compared with `NEST_SHARED_SECRET`. `REST_AUTH_MODE` =
+  `off` | `log` (default when the secret is set; nothing refused) | `enforce` (403).
+
+Smoke test against a test server:
+`SOCKET_URL=https://socket-test.loadgo.in node scripts/smoke-driver-arrived.mjs`
+
 #### `POST /trip-status-update`
 
 | Property   | Value                                                                                    |
