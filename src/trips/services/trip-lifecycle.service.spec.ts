@@ -32,6 +32,7 @@ describe('TripLifecycleService', () => {
       'clearAllOffersForTrip' | 'getDriverIdsWithActiveOfferForTrip'
     >
   >;
+  let pendingTerminal: { clearAttempt: jest.Mock; recordAttempt: jest.Mock };
   let lifecycleLock: jest.Mocked<
     Pick<TripLifecycleLockService, 'tryAcquire' | 'release'>
   >;
@@ -61,6 +62,8 @@ describe('TripLifecycleService', () => {
       getDriverIdsWithActiveOfferForTrip: jest.fn().mockReturnValue([]),
     };
 
+    pendingTerminal = { clearAttempt: jest.fn(), recordAttempt: jest.fn() };
+
     lifecycleLock = {
       tryAcquire: jest.fn().mockReturnValue(true),
       release: jest.fn(),
@@ -83,10 +86,7 @@ describe('TripLifecycleService', () => {
       backendApi as unknown as BackendApiService,
       driverState,
       lifecycleLock as unknown as TripLifecycleLockService,
-      {
-        clearAttempt: jest.fn(),
-        recordAttempt: jest.fn(),
-      } as unknown as PendingTerminalService,
+      pendingTerminal as unknown as PendingTerminalService,
       {
         clearDisconnectFlag: jest.fn(),
       } as unknown as DriverDisconnectTrackerService,
@@ -256,6 +256,40 @@ describe('TripLifecycleService', () => {
       expect(result.retryComplete).toBe(true);
       expect(result.errorCode).toBe('TOO_FAR');
       expect(result.distanceMeters).toBe(640);
+    });
+
+    it('a named refusal on complete does not block the driver from rejoining', async () => {
+      backendApi.fetchTripStatus.mockResolvedValue(TRIP_STATUS.STARTED);
+      backendApi.updateTripStatusDetailed.mockResolvedValue(tooFar);
+
+      await service.processDriverLifecycle(io, client, {
+        event: EVENTS.TRIP_COMPLETED,
+        status: TRIP_STATUS.COMPLETED,
+        tripId: 882,
+        driverId: '93',
+        broadcastPayload: { tripId: 882 },
+        context: 'test-no-block',
+        terminal: true,
+      });
+
+      expect(pendingTerminal.recordAttempt).not.toHaveBeenCalled();
+    });
+
+    it('an unexplained refusal on complete still records the attempt', async () => {
+      backendApi.fetchTripStatus.mockResolvedValue(TRIP_STATUS.STARTED);
+      backendApi.updateTripStatusDetailed.mockResolvedValue({ ok: false });
+
+      await service.processDriverLifecycle(io, client, {
+        event: EVENTS.TRIP_COMPLETED,
+        status: TRIP_STATUS.COMPLETED,
+        tripId: 882,
+        driverId: '93',
+        broadcastPayload: { tripId: 882 },
+        context: 'test-block',
+        terminal: true,
+      });
+
+      expect(pendingTerminal.recordAttempt).toHaveBeenCalledWith('93', 882, 5);
     });
 
     it('a refusal with no usable body is the same ack as before', async () => {

@@ -247,7 +247,11 @@ export class TripLifecycleService {
         });
 
       if (!updated) {
-        if (params.terminal) {
+        // A refusal that names its reason (e.g. TOO_FAR) is final: nothing may
+        // have been applied, so there is no "unknown outcome" to guard against,
+        // and blocking a reconnect would keep the driver out of the trip room
+        // while they move closer.
+        if (params.terminal && !rejection?.errorCode) {
           this.pendingTerminal.recordAttempt(
             params.driverId,
             params.tripId,
