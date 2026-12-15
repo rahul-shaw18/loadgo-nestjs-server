@@ -177,6 +177,13 @@ export class DriverLocationDto {
 }
 
 export class TripStartedSocketDto {
+  @ApiPropertyOptional({
+    description:
+      'Start OTP shown to the customer; passed to PHP, which checks it',
+  })
+  @IsOptional()
+  otp?: string | number;
+
   @ApiProperty({ description: 'Trip ID', example: 725 })
   @IsNotEmpty()
   tripId: number | string;

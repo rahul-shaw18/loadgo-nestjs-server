@@ -41,6 +41,53 @@ export interface UpdateTripStatusParams {
   usersRating?: number;
   lat?: string;
   lng?: string;
+  otp?: string;
+}
+
+/** Why the PHP backend refused a status update (all fields optional, validated). */
+export interface BackendRejection {
+  httpStatus?: number;
+  errorCode?: string;
+  message?: string;
+  distanceMeters?: number;
+  maxDistanceMeters?: number;
+}
+
+export interface UpdateTripStatusResult {
+  ok: boolean;
+  rejection?: BackendRejection;
+}
+
+/**
+ * Picks the refusal details out of a PHP error body. Only well-typed values are
+ * kept (a string code and message, numeric distances); anything else, such as an
+ * HTML error page, gives an empty result. PHP errors look like
+ * {status:'error', code, errorCode, message, distanceMeters, maxDistanceMeters}.
+ */
+export function extractBackendRejection(
+  data: unknown,
+  httpStatus?: number,
+): BackendRejection {
+  const out: BackendRejection = {};
+  if (httpStatus !== undefined) out.httpStatus = httpStatus;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return out;
+  const record = data as Record<string, unknown>;
+  if (
+    typeof record.errorCode === 'string' &&
+    /^[A-Z][A-Z0-9_]{1,63}$/.test(record.errorCode)
+  ) {
+    out.errorCode = record.errorCode;
+  }
+  if (typeof record.message === 'string' && record.message.trim() !== '') {
+    out.message = record.message.slice(0, 300);
+  }
+  for (const key of ['distanceMeters', 'maxDistanceMeters'] as const) {
+    const value = record[key];
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+      out[key] = value;
+    }
+  }
+  return out;
 }
 
 const STATUS_LABELS: Record<number, string> = {
@@ -193,6 +240,13 @@ export class BackendApiService {
   }
 
   async updateTripStatus(params: UpdateTripStatusParams): Promise<boolean> {
+    return (await this.updateTripStatusDetailed(params)).ok;
+  }
+
+  /** Same as updateTripStatus, plus the PHP refusal details when it says no. */
+  async updateTripStatusDetailed(
+    params: UpdateTripStatusParams,
+  ): Promise<UpdateTripStatusResult> {
     const {
       tripId,
       status,
@@ -204,6 +258,7 @@ export class BackendApiService {
       usersRating,
       lat,
       lng,
+      otp,
     } = params;
     const statusLabel = STATUS_LABELS[status] ?? `STATUS_${status}`;
 
@@ -214,7 +269,7 @@ export class BackendApiService {
       this.logger.warn(
         `[backend] updateTripStatus(${statusLabel}) missing lat/lng for trip ${tripId}`,
       );
-      return false;
+      return { ok: false };
     }
 
     let body: Record<string, unknown>;
@@ -226,6 +281,7 @@ export class BackendApiService {
         lat,
         lng,
       };
+      if (otp !== undefined) body.otp = otp;
     } else {
       body = {
         id: tripId,
@@ -254,7 +310,10 @@ export class BackendApiService {
         `[backend] updateTripStatus(${statusLabel}) failed for trip ${tripId} — ` +
           `request=${requestBody} response=${result.rawBody ?? JSON.stringify(result.data ?? null)}`,
       );
-      return false;
+      return {
+        ok: false,
+        rejection: extractBackendRejection(result.data, result.status),
+      };
     }
 
     const success = result.data ? this.isSuccessResponse(result.data) : true;
@@ -270,7 +329,9 @@ export class BackendApiService {
       this.invalidateTripCache(tripId);
     }
 
-    return success;
+    return success
+      ? { ok: true }
+      : { ok: false, rejection: extractBackendRejection(result.data) };
   }
 
   async confirmTripAcceptance(
