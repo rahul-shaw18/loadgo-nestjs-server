@@ -32,12 +32,12 @@ describe('notify-new-trip delivery state', () => {
       {} as never,
       { server: {} } as never,
     );
-    const json = jest.fn();
+    const json = jest.fn<void, [{ delivery: Record<string, string> }]>();
     controller.notifyNewTrip(
       { tripId: 50, drivers: [1, 2, 3, 4, 5, 6] } as never,
       { json } as unknown as Response,
     );
-    return json.mock.calls[0][0] as { delivery: Record<string, string> };
+    return json.mock.calls[0][0];
   }
 
   it('reports each driver as connected, disconnected, busy or on a trip', () => {
