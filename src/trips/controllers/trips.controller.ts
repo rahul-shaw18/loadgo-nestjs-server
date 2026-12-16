@@ -25,7 +25,7 @@ import {
   TripStatusUpdateDto,
 } from '../dto/trip.dto';
 import { SharedSecretGuard } from '../auth/shared-secret.guard';
-import { TripId } from '../utils/trip-id.util';
+import { TripId, tripIdsEqual } from '../utils/trip-id.util';
 import { EVENTS } from '../../config/events.constant';
 import { TripsGateway } from '../gateways/trips.gateway';
 
@@ -136,13 +136,37 @@ export class TripsController {
     );
     this.rejectionCooldown.clearAllForTrip(tripId);
 
+    // Read before dispatching, for PHP's delivery log (and its push to
+    // disconnected drivers). Older PHP ignores the field.
+    const delivery = Object.fromEntries(
+      drivers.map((driverId) => [
+        String(driverId),
+        this.deliveryState(driverId, tripId),
+      ]),
+    );
+
     drivers.forEach((driverId) => {
       void this.offerManager.dispatchTripToDriver(io, driverId, tripId, {
         context: 'notify-new-trip',
       });
     });
 
-    return res.json({ ok: true });
+    return res.json({ ok: true, delivery });
+  }
+
+  /** Whether an offer for this trip can go to the driver right now. */
+  private deliveryState(
+    driverId: string | number,
+    tripId: TripId,
+  ): 'on_trip' | 'disconnected' | 'not_ready' | 'busy' | 'connected' {
+    if (this.driverState.isOnTrip(driverId)) return 'on_trip';
+    if (!this.connectionManager.getDriverSocketId(driverId)) {
+      return 'disconnected';
+    }
+    if (!this.driverState.canReceiveOffers(driverId)) return 'not_ready';
+    const offer = this.offerManager.getOffer(driverId);
+    if (offer && !tripIdsEqual(offer.tripId, tripId)) return 'busy';
+    return 'connected';
   }
 
   @Post('driver-arrived')
