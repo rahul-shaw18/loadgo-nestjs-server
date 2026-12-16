@@ -21,7 +21,10 @@ describe('TripLifecycleService', () => {
   let tripParticipants: TripParticipantsService;
   let acceptanceCache: TripAcceptanceCacheService;
   let backendApi: jest.Mocked<
-    Pick<BackendApiService, 'updateTripStatus' | 'fetchTripStatus'>
+    Pick<
+      BackendApiService,
+      'updateTripStatus' | 'updateTripStatusDetailed' | 'fetchTripStatus'
+    >
   >;
   let offerManager: jest.Mocked<
     Pick<
@@ -29,6 +32,7 @@ describe('TripLifecycleService', () => {
       'clearAllOffersForTrip' | 'getDriverIdsWithActiveOfferForTrip'
     >
   >;
+  let pendingTerminal: { clearAttempt: jest.Mock; recordAttempt: jest.Mock };
   let lifecycleLock: jest.Mocked<
     Pick<TripLifecycleLockService, 'tryAcquire' | 'release'>
   >;
@@ -46,6 +50,10 @@ describe('TripLifecycleService', () => {
 
     backendApi = {
       updateTripStatus: jest.fn().mockResolvedValue(true),
+      // The driver path asks for the details; plain boolean mocks still work.
+      updateTripStatusDetailed: jest.fn(async (params) => ({
+        ok: await backendApi.updateTripStatus(params),
+      })),
       fetchTripStatus: jest.fn().mockResolvedValue(TRIP_STATUS.ACCEPTED),
     };
 
@@ -53,6 +61,8 @@ describe('TripLifecycleService', () => {
       clearAllOffersForTrip: jest.fn(),
       getDriverIdsWithActiveOfferForTrip: jest.fn().mockReturnValue([]),
     };
+
+    pendingTerminal = { clearAttempt: jest.fn(), recordAttempt: jest.fn() };
 
     lifecycleLock = {
       tryAcquire: jest.fn().mockReturnValue(true),
@@ -76,9 +86,7 @@ describe('TripLifecycleService', () => {
       backendApi as unknown as BackendApiService,
       driverState,
       lifecycleLock as unknown as TripLifecycleLockService,
-      {
-        clearAttempt: jest.fn(),
-      } as unknown as PendingTerminalService,
+      pendingTerminal as unknown as PendingTerminalService,
       {
         clearDisconnectFlag: jest.fn(),
       } as unknown as DriverDisconnectTrackerService,
@@ -142,5 +150,189 @@ describe('TripLifecycleService', () => {
     expect(result.ok).toBe(true);
     expect(driverState.canReceiveOffers(driverId)).toBe(true);
     expect(driverState.getActiveTripId(driverId)).toBeNull();
+  });
+
+  // getLiveTripData.php?tripId= also returns finished trips.
+  it.each([
+    ['start of a cancelled trip', 6, TRIP_STATUS.STARTED, false],
+    ['complete of an expired trip', 8, TRIP_STATUS.COMPLETED, false],
+    ['start of a completed trip', 5, TRIP_STATUS.STARTED, false],
+    ['repeated complete', 5, TRIP_STATUS.COMPLETED, true],
+    ['repeated start', 4, TRIP_STATUS.STARTED, true],
+    ['start of an assigned trip', 2, TRIP_STATUS.STARTED, false],
+  ])('%s: status %i → %i', async (_name, current, target, duplicate) => {
+    backendApi.fetchTripStatus.mockResolvedValue(current);
+    backendApi.updateTripStatus.mockResolvedValue(false);
+
+    const result = await service.processDriverLifecycle(io, client, {
+      event: EVENTS.TRIP_STARTED,
+      status: target,
+      tripId: 882,
+      driverId: '93',
+      broadcastPayload: { tripId: 882 },
+      context: 'test-finished-trip',
+    });
+
+    expect(result.duplicate === true).toBe(duplicate);
+    expect(result.ok).toBe(duplicate);
+    expect(backendApi.updateTripStatus).toHaveBeenCalledTimes(
+      duplicate ? 0 : 1,
+    );
+  });
+
+  it('does not report an accept as done on a completed trip', async () => {
+    backendApi.fetchTripStatus.mockResolvedValue(TRIP_STATUS.COMPLETED);
+    backendApi.updateTripStatus.mockResolvedValue(false);
+
+    const result = await service.processAcceptLifecycle(io, client, {
+      tripId: 882,
+      driverId: '93',
+      broadcastPayload: { tripId: 882 },
+      context: 'test-accept-finished',
+    });
+
+    expect(result.ok).toBe(false);
+  });
+
+  describe('driver start/complete refused by the backend', () => {
+    const tooFar = {
+      ok: false,
+      rejection: {
+        httpStatus: 400,
+        errorCode: 'TOO_FAR',
+        message:
+          'You need to reach the pickup location to update this trip status',
+        distanceMeters: 640,
+        maxDistanceMeters: 200,
+      },
+    };
+
+    beforeEach(() => {
+      backendApi.fetchTripStatus.mockResolvedValue(TRIP_STATUS.ACCEPTED);
+    });
+
+    it('keeps the old message and adds the PHP details to a refused start', async () => {
+      backendApi.updateTripStatusDetailed.mockResolvedValue(tooFar);
+
+      const result = await service.processDriverLifecycle(io, client, {
+        event: EVENTS.TRIP_STARTED,
+        status: TRIP_STATUS.STARTED,
+        tripId: 882,
+        driverId: '93',
+        broadcastPayload: { tripId: 882 },
+        context: 'test-too-far',
+      });
+
+      expect(result).toEqual({
+        ok: false,
+        message: 'Backend rejected status update',
+        retryComplete: false,
+        tripId: 882,
+        errorCode: 'TOO_FAR',
+        backendMessage:
+          'You need to reach the pickup location to update this trip status',
+        distanceMeters: 640,
+        maxDistanceMeters: 200,
+        backendStatus: 400,
+      });
+    });
+
+    it('a refused complete still asks for a retry, with the details', async () => {
+      backendApi.fetchTripStatus.mockResolvedValue(TRIP_STATUS.STARTED);
+      backendApi.updateTripStatusDetailed.mockResolvedValue(tooFar);
+
+      const result = await service.processDriverLifecycle(io, client, {
+        event: EVENTS.TRIP_COMPLETED,
+        status: TRIP_STATUS.COMPLETED,
+        tripId: 882,
+        driverId: '93',
+        broadcastPayload: { tripId: 882 },
+        context: 'test-too-far-complete',
+        terminal: true,
+      });
+
+      expect(result.ok).toBe(false);
+      expect(result.message).toBe('Backend rejected status update');
+      expect(result.retryComplete).toBe(true);
+      expect(result.errorCode).toBe('TOO_FAR');
+      expect(result.distanceMeters).toBe(640);
+    });
+
+    it('a named refusal on complete does not block the driver from rejoining', async () => {
+      backendApi.fetchTripStatus.mockResolvedValue(TRIP_STATUS.STARTED);
+      backendApi.updateTripStatusDetailed.mockResolvedValue(tooFar);
+
+      await service.processDriverLifecycle(io, client, {
+        event: EVENTS.TRIP_COMPLETED,
+        status: TRIP_STATUS.COMPLETED,
+        tripId: 882,
+        driverId: '93',
+        broadcastPayload: { tripId: 882 },
+        context: 'test-no-block',
+        terminal: true,
+      });
+
+      expect(pendingTerminal.recordAttempt).not.toHaveBeenCalled();
+    });
+
+    it('an unexplained refusal on complete still records the attempt', async () => {
+      backendApi.fetchTripStatus.mockResolvedValue(TRIP_STATUS.STARTED);
+      backendApi.updateTripStatusDetailed.mockResolvedValue({ ok: false });
+
+      await service.processDriverLifecycle(io, client, {
+        event: EVENTS.TRIP_COMPLETED,
+        status: TRIP_STATUS.COMPLETED,
+        tripId: 882,
+        driverId: '93',
+        broadcastPayload: { tripId: 882 },
+        context: 'test-block',
+        terminal: true,
+      });
+
+      expect(pendingTerminal.recordAttempt).toHaveBeenCalledWith('93', 882, 5);
+    });
+
+    it('a refusal with no usable body is the same ack as before', async () => {
+      backendApi.updateTripStatusDetailed.mockResolvedValue({
+        ok: false,
+        rejection: { httpStatus: 502 },
+      });
+
+      const result = await service.processDriverLifecycle(io, client, {
+        event: EVENTS.TRIP_STARTED,
+        status: TRIP_STATUS.STARTED,
+        tripId: 882,
+        driverId: '93',
+        broadcastPayload: { tripId: 882 },
+        context: 'test-garbage',
+      });
+
+      expect(result).toEqual({
+        ok: false,
+        message: 'Backend rejected status update',
+        retryComplete: false,
+        tripId: 882,
+        backendStatus: 502,
+      });
+    });
+
+    it('a successful start is unchanged and passes the OTP on', async () => {
+      const result = await service.processDriverLifecycle(io, client, {
+        event: EVENTS.TRIP_STARTED,
+        status: TRIP_STATUS.STARTED,
+        tripId: 882,
+        driverId: '93',
+        otp: '4821',
+        lat: '22.5',
+        lng: '88.3',
+        broadcastPayload: { tripId: 882 },
+        context: 'test-ok',
+      });
+
+      expect(result).toEqual({ ok: true, tripId: 882 });
+      expect(backendApi.updateTripStatusDetailed).toHaveBeenCalledWith(
+        expect.objectContaining({ otp: '4821', lat: '22.5', lng: '88.3' }),
+      );
+    });
   });
 });

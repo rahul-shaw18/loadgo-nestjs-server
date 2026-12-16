@@ -1,5 +1,6 @@
 import {
   IsArray,
+  IsIn,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -67,6 +68,73 @@ export class TripStatusUpdateDto {
   userId?: string | number;
 }
 
+export const ARRIVAL_MILESTONES = ['arrived_pickup', 'arrived_drop'] as const;
+export type ArrivalMilestone = (typeof ARRIVAL_MILESTONES)[number];
+
+/**
+ * Body of POST /driver-arrived, sent by patchTripArrival.php and forwarded
+ * unchanged to the apps. The global ValidationPipe uses `whitelist: true`, so a
+ * field that is not declared here would be silently dropped. Only the two fields
+ * Nest itself needs are validated; the rest is PHP's data, passed through.
+ */
+export class DriverArrivedDto {
+  @ApiProperty({ description: 'Trip ID', example: 500 })
+  @IsNumber()
+  @IsNotEmpty()
+  tripId: number;
+
+  @ApiProperty({ enum: ARRIVAL_MILESTONES, example: 'arrived_pickup' })
+  @IsIn(ARRIVAL_MILESTONES)
+  milestone: ArrivalMilestone;
+
+  @ApiPropertyOptional({ description: 'Customer of the trip', example: 45 })
+  @IsOptional()
+  userId?: string | number;
+
+  @ApiPropertyOptional({ description: 'Assigned driver', example: 67 })
+  @IsOptional()
+  driverId?: string | number;
+
+  @ApiPropertyOptional({
+    description: 'Derived from `milestone` when emitted',
+    example: 'DRIVER_ARRIVED_PICKUP',
+  })
+  @IsOptional()
+  event?: string;
+
+  @ApiPropertyOptional({ example: 'arrived_pickup' })
+  @IsOptional()
+  stage?: string;
+
+  @ApiPropertyOptional({ description: 'IST', example: '2026-12-15 10:00:00' })
+  @IsOptional()
+  arrivedAt?: string;
+
+  @ApiPropertyOptional({ example: 1797309000000 })
+  @IsOptional()
+  arrivedAtMs?: number;
+
+  @ApiPropertyOptional({ type: Object })
+  @IsOptional()
+  statusTimestampsMs?: Record<string, number>;
+
+  @ApiPropertyOptional({ type: Object, nullable: true })
+  @IsOptional()
+  waitingConfig?: Record<string, unknown> | null;
+
+  @ApiPropertyOptional({ type: Object })
+  @IsOptional()
+  waiting?: Record<string, unknown>;
+
+  @ApiPropertyOptional({ example: '2026-12-15T10:00:00+05:30' })
+  @IsOptional()
+  server_now?: string;
+
+  @ApiPropertyOptional({ example: 1797309000000 })
+  @IsOptional()
+  server_now_ms?: number;
+}
+
 export class DriverLocationDto {
   @ApiProperty({
     description: 'Trip the driver is currently serving',
@@ -109,6 +177,13 @@ export class DriverLocationDto {
 }
 
 export class TripStartedSocketDto {
+  @ApiPropertyOptional({
+    description:
+      'Start OTP shown to the customer; passed to PHP, which checks it',
+  })
+  @IsOptional()
+  otp?: string | number;
+
   @ApiProperty({ description: 'Trip ID', example: 725 })
   @IsNotEmpty()
   tripId: number | string;

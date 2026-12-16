@@ -6,7 +6,7 @@ import { TripParticipantsService } from './trip-participants.service';
 import { LocationCacheService } from './location-cache.service';
 import { OfferManagerService } from './offer-manager.service';
 import { TripEventEmitterService } from './trip-event-emitter.service';
-import { BackendApiService } from './backend-api.service';
+import { BackendApiService, BackendRejection } from './backend-api.service';
 import { DriverStateService } from './driver-state.service';
 import { TripLifecycleLockService } from './trip-lifecycle-lock.service';
 import { PendingTerminalService } from './pending-terminal.service';
@@ -23,6 +23,36 @@ export interface SocketAck {
   duplicate?: boolean;
   retryComplete?: boolean;
   tripId?: TripId;
+  /** PHP's refusal (only when the backend said no): e.g. TOO_FAR. */
+  errorCode?: string;
+  backendMessage?: string;
+  distanceMeters?: number;
+  maxDistanceMeters?: number;
+  backendStatus?: number;
+}
+
+/** The PHP refusal details an ack carries next to the unchanged generic message. */
+export function rejectionAckFields(
+  rejection?: BackendRejection,
+): Partial<SocketAck> {
+  if (!rejection) return {};
+  return {
+    ...(rejection.errorCode !== undefined && {
+      errorCode: rejection.errorCode,
+    }),
+    ...(rejection.message !== undefined && {
+      backendMessage: rejection.message,
+    }),
+    ...(rejection.distanceMeters !== undefined && {
+      distanceMeters: rejection.distanceMeters,
+    }),
+    ...(rejection.maxDistanceMeters !== undefined && {
+      maxDistanceMeters: rejection.maxDistanceMeters,
+    }),
+    ...(rejection.httpStatus !== undefined && {
+      backendStatus: rejection.httpStatus,
+    }),
+  };
 }
 
 @Injectable()
@@ -137,7 +167,14 @@ export class TripLifecycleService {
       return false;
     }
 
-    return currentStatus >= targetStatus;
+    // The lookup also returns finished trips. "Further along" only counts while
+    // the trip is still live; a finished trip counts only for the same status.
+    // Otherwise send the PATCH and let PHP refuse it, so an app never gets a
+    // success for a completed, cancelled or expired trip it did not finish.
+    return (
+      currentStatus === targetStatus ||
+      (currentStatus <= TRIP_STATUS.STARTED && currentStatus > targetStatus)
+    );
   }
 
   async processDriverLifecycle(
@@ -158,6 +195,7 @@ export class TripLifecycleService {
       usersRating?: number;
       lat?: string;
       lng?: string;
+      otp?: string;
     },
   ): Promise<SocketAck> {
     const terminal = this.rejectIfTerminal(params.tripId, params.context);
@@ -193,21 +231,27 @@ export class TripLifecycleService {
         `[${params.context}] PATCH status ${params.status} for trip ${params.tripId} driver ${params.driverId}`,
       );
 
-      const updated = await this.backendApi.updateTripStatus({
-        tripId: params.tripId,
-        status: params.status,
-        driverId: params.driverId,
-        reason: params.reason,
-        vehicleNo:
-          params.vehicleNo ?? this.driverState.getVehicleNo(params.driverId),
-        driversFeedback: params.driversFeedback,
-        usersRating: params.usersRating,
-        lat: params.lat,
-        lng: params.lng,
-      });
+      const { ok: updated, rejection } =
+        await this.backendApi.updateTripStatusDetailed({
+          tripId: params.tripId,
+          status: params.status,
+          driverId: params.driverId,
+          reason: params.reason,
+          vehicleNo:
+            params.vehicleNo ?? this.driverState.getVehicleNo(params.driverId),
+          driversFeedback: params.driversFeedback,
+          usersRating: params.usersRating,
+          lat: params.lat,
+          lng: params.lng,
+          otp: params.otp,
+        });
 
       if (!updated) {
-        if (params.terminal) {
+        // A refusal that names its reason (e.g. TOO_FAR) is final: nothing may
+        // have been applied, so there is no "unknown outcome" to guard against,
+        // and blocking a reconnect would keep the driver out of the trip room
+        // while they move closer.
+        if (params.terminal && !rejection?.errorCode) {
           this.pendingTerminal.recordAttempt(
             params.driverId,
             params.tripId,
@@ -221,9 +265,12 @@ export class TripLifecycleService {
 
         return {
           ok: false,
+          // Old apps match on this text, so it stays. The PHP reason travels
+          // in the extra fields below.
           message: 'Backend rejected status update',
           retryComplete: params.terminal === true,
           tripId: params.tripId,
+          ...rejectionAckFields(rejection),
         };
       }
 

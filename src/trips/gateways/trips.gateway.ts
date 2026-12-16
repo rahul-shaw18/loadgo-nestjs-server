@@ -35,6 +35,7 @@ import {
   TRIP_STATUS,
 } from '../../config/app.config';
 import {
+  normalizeStartOtp,
   normalizeTripId,
   TripId,
   tripIdKey,
@@ -874,6 +875,7 @@ export class TripsGateway
       vehicleNo,
       lat: coordinates.lat,
       lng: coordinates.lng,
+      otp: normalizeStartOtp(payload?.otp),
       broadcastPayload: {
         tripId,
         driverId,
