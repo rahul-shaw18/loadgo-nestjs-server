@@ -158,11 +158,12 @@ export class TripsController {
   private deliveryState(
     driverId: string | number,
     tripId: TripId,
-  ): 'on_trip' | 'disconnected' | 'busy' | 'connected' {
+  ): 'on_trip' | 'disconnected' | 'not_ready' | 'busy' | 'connected' {
     if (this.driverState.isOnTrip(driverId)) return 'on_trip';
     if (!this.connectionManager.getDriverSocketId(driverId)) {
       return 'disconnected';
     }
+    if (!this.driverState.canReceiveOffers(driverId)) return 'not_ready';
     const offer = this.offerManager.getOffer(driverId);
     if (offer && !tripIdsEqual(offer.tripId, tripId)) return 'busy';
     return 'connected';

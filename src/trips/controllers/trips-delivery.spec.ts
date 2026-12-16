@@ -25,6 +25,7 @@ describe('notify-new-trip delivery state', () => {
       {} as never,
       {
         isOnTrip: (id: unknown) => (opts.onTrip ?? []).includes(String(id)),
+        canReceiveOffers: (id: unknown) => String(id) !== '6',
       } as never,
       { clearAllForTrip: () => undefined } as never,
       {} as never,
@@ -33,7 +34,7 @@ describe('notify-new-trip delivery state', () => {
     );
     const json = jest.fn();
     controller.notifyNewTrip(
-      { tripId: 50, drivers: [1, 2, 3, 4, 5] } as never,
+      { tripId: 50, drivers: [1, 2, 3, 4, 5, 6] } as never,
       { json } as unknown as Response,
     );
     return json.mock.calls[0][0] as { delivery: Record<string, string> };
@@ -42,7 +43,7 @@ describe('notify-new-trip delivery state', () => {
   it('reports each driver as connected, disconnected, busy or on a trip', () => {
     const { delivery } = run({
       onTrip: ['4'],
-      sockets: { '1': 'a', '3': 'c', '4': 'd', '5': 'e' },
+      sockets: { '1': 'a', '3': 'c', '4': 'd', '5': 'e', '6': 'f' },
       offers: { '3': 49, '5': 50 },
     });
     expect(delivery).toEqual({
@@ -51,6 +52,7 @@ describe('notify-new-trip delivery state', () => {
       '3': 'busy',
       '4': 'on_trip',
       '5': 'connected',
+      '6': 'not_ready',
     });
   });
 });
