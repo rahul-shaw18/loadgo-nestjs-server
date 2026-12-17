@@ -742,6 +742,14 @@ export class TripsGateway
     if (!result.valid) {
       this.offerManager.clearOffer(driverId);
       this.offerManager.offerNextTrip(this.server, driverId);
+      // A tap that lands just after someone else won has no offer left.
+      const winner = this.acceptanceCache.get(normalizedTripId);
+      if (winner && String(winner.driverId) !== String(driverId)) {
+        return {
+          ok: false,
+          message: 'Trip already accepted by another driver',
+        };
+      }
       return { ok: false, message: 'No valid offer for this trip' };
     }
 
