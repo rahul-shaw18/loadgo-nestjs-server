@@ -23,7 +23,10 @@ describe('TripLifecycleService', () => {
   let backendApi: jest.Mocked<
     Pick<
       BackendApiService,
-      'updateTripStatus' | 'updateTripStatusDetailed' | 'fetchTripStatus'
+      | 'updateTripStatus'
+      | 'updateTripStatusDetailed'
+      | 'fetchTripStatus'
+      | 'invalidateTripCache'
     >
   >;
   let offerManager: jest.Mocked<
@@ -50,6 +53,7 @@ describe('TripLifecycleService', () => {
 
     backendApi = {
       updateTripStatus: jest.fn().mockResolvedValue(true),
+      invalidateTripCache: jest.fn(),
       // The driver path asks for the details; plain boolean mocks still work.
       updateTripStatusDetailed: jest.fn(async (params) => ({
         ok: await backendApi.updateTripStatus(params),
@@ -352,6 +356,30 @@ describe('TripLifecycleService', () => {
     } as never);
 
     expect(ack).toEqual({ ok: false, message });
+  });
+
+  it('does not word a refused accept from the status cached before it', async () => {
+    let cached = true;
+    backendApi.invalidateTripCache.mockImplementation(() => {
+      cached = false;
+    });
+    backendApi.fetchTripStatus.mockImplementation(() =>
+      Promise.resolve(
+        cached ? TRIP_STATUS.REQUESTED : TRIP_STATUS.CANCELLED_BY_USER,
+      ),
+    );
+    backendApi.updateTripStatus.mockResolvedValue(false);
+
+    const ack = await service.processAcceptLifecycle(io, client, {
+      tripId: 902,
+      driverId: '88',
+      context: 'test',
+    } as never);
+
+    expect(ack).toEqual({
+      ok: false,
+      message: 'Trip unavailable. It was cancelled or has expired.',
+    });
   });
 
   it('tells the second driver of a tie that another driver took the trip', async () => {
