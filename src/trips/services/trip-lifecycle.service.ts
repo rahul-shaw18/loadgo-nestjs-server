@@ -379,7 +379,11 @@ export class TripLifecycleService {
       });
 
       if (!updated) {
-        return { ok: false, message: 'Backend rejected status update' };
+        // Shown to the driver as is, so no server wording.
+        return {
+          ok: false,
+          message: 'Trip unavailable. It was cancelled or has expired.',
+        };
       }
 
       this.pendingTerminal.clearAttempt(params.driverId, params.tripId);
