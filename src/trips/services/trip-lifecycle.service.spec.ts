@@ -336,6 +336,24 @@ describe('TripLifecycleService', () => {
       );
     });
   });
+  it.each([
+    [TRIP_STATUS.CANCELLED_BY_USER, 'Trip unavailable. It was cancelled or has expired.'],
+    [TRIP_STATUS.REQUEST_TIMEOUT, 'Trip unavailable. It was cancelled or has expired.'],
+    [TRIP_STATUS.REQUESTED, 'Could not accept the trip. Please try again.'],
+    [null, 'Could not accept the trip. Please try again.'],
+  ])('words a refused accept by the trip status (%s)', async (status, message) => {
+    backendApi.fetchTripStatus.mockResolvedValue(status as never);
+    backendApi.updateTripStatus.mockResolvedValue(false);
+
+    const ack = await service.processAcceptLifecycle(io, client, {
+      tripId: 901,
+      driverId: '88',
+      context: 'test',
+    } as never);
+
+    expect(ack).toEqual({ ok: false, message });
+  });
+
   it('tells the second driver of a tie that another driver took the trip', async () => {
     const locks = new TripLifecycleLockService();
     lifecycleLock.tryAcquire.mockImplementation((id) => locks.tryAcquire(id));
