@@ -73,6 +73,7 @@ describe('TripLifecycleService', () => {
       {
         tripRoom: jest.fn().mockReturnValue('trip_882'),
         leaveTripRoom: jest.fn(),
+        joinSocketToTripRoom: jest.fn(),
       } as unknown as ConnectionManagerService,
       tripParticipants,
       { clear: jest.fn() } as unknown as LocationCacheService,
@@ -334,5 +335,35 @@ describe('TripLifecycleService', () => {
         expect.objectContaining({ otp: '4821', lat: '22.5', lng: '88.3' }),
       );
     });
+  });
+  it('tells the second driver of a tie that another driver took the trip', async () => {
+    const locks = new TripLifecycleLockService();
+    lifecycleLock.tryAcquire.mockImplementation((id) => locks.tryAcquire(id));
+    lifecycleLock.release.mockImplementation((id) => locks.release(id));
+    let accepted = false;
+    backendApi.fetchTripStatus.mockImplementation(() =>
+      Promise.resolve(accepted ? TRIP_STATUS.ACCEPTED : 1),
+    );
+    backendApi.updateTripStatus.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      accepted = true;
+      return true;
+    });
+    const accept = (driverId: string) =>
+      service.processAcceptLifecycle(io, client, {
+        tripId: 882,
+        driverId,
+        broadcastPayload: { tripId: 882 },
+        context: 'test-tie',
+      });
+
+    const [first, second] = await Promise.all([accept('93'), accept('94')]);
+
+    expect(first.ok).toBe(true);
+    expect(second).toEqual({
+      ok: false,
+      message: 'Trip already accepted by another driver',
+    });
+    expect(backendApi.updateTripStatus).toHaveBeenCalledTimes(1);
   });
 });

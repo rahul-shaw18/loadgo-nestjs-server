@@ -55,6 +55,10 @@ export function rejectionAckFields(
   };
 }
 
+/** How long a second accept waits for the first one (80 x 100ms = 8s). */
+const ACCEPT_LOCK_ATTEMPTS = 80;
+const ACCEPT_LOCK_RETRY_MS = 100;
+
 @Injectable()
 export class TripLifecycleService {
   private readonly logger = new Logger(TripLifecycleService.name);
@@ -312,6 +316,17 @@ export class TripLifecycleService {
     }
   }
 
+  /** Waits for the per-trip lock (bounded by the backend call it is held for). */
+  private async acquireWhenFree(tripId: TripId): Promise<boolean> {
+    for (let attempt = 0; attempt < ACCEPT_LOCK_ATTEMPTS; attempt++) {
+      if (this.lifecycleLock.tryAcquire(tripId)) {
+        return true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, ACCEPT_LOCK_RETRY_MS));
+    }
+    return false;
+  }
+
   async processAcceptLifecycle(
     io: Server,
     client: Socket,
@@ -328,7 +343,9 @@ export class TripLifecycleService {
       return terminal;
     }
 
-    if (!this.lifecycleLock.tryAcquire(params.tripId)) {
+    // Two drivers can tap accept at almost the same moment. Wait for the first
+    // one to finish so the second gets the real outcome, not a "Processing".
+    if (!(await this.acquireWhenFree(params.tripId))) {
       return { ok: false, message: 'Processing' };
     }
 
@@ -339,6 +356,13 @@ export class TripLifecycleService {
         this.logger.log(
           `[${params.context}] TRIP_ACCEPTED ignored trip ${params.tripId} — already accepted`,
         );
+        const winner = this.acceptanceCache.get(params.tripId);
+        if (winner && String(winner.driverId) !== String(params.driverId)) {
+          return {
+            ok: false,
+            message: 'Trip already accepted by another driver',
+          };
+        }
         this.acceptanceCache.set({
           tripId: params.tripId,
           driverId: params.driverId,
