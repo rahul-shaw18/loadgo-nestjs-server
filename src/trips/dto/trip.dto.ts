@@ -5,6 +5,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  IsBoolean,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -32,6 +33,15 @@ export class NotifyNewTripDto {
   })
   @IsOptional()
   userId?: string | number;
+
+  @ApiPropertyOptional({
+    description:
+      'Keep the offer queued for a listed driver who has not registered yet, ' +
+      'so it is delivered when they do (used for drivers found mid-search).',
+  })
+  @IsOptional()
+  @IsBoolean()
+  queueIfNotReady?: boolean;
 }
 
 export class TripStatusUpdateDto {

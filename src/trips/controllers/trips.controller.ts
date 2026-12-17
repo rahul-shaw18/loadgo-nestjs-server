@@ -96,7 +96,7 @@ export class TripsController {
     this.logger.log(
       `[notify-new-trip] Received payload: ${JSON.stringify(payload)}`,
     );
-    const { tripId, drivers, userId } = payload;
+    const { tripId, drivers, userId, queueIfNotReady } = payload;
     const io = this.tripsGateway.server;
 
     if (userId) {
@@ -144,6 +144,17 @@ export class TripsController {
         this.deliveryState(driverId, tripId),
       ]),
     );
+
+    // Dispatch skips a driver who is not registered yet. Queued here, the offer
+    // goes out from the recovery step when they register.
+    if (queueIfNotReady) {
+      for (const driverId of drivers) {
+        const state = delivery[String(driverId)];
+        if (state === 'not_ready' || state === 'disconnected') {
+          this.driverQueue.ensureTripInQueue(driverId, tripId);
+        }
+      }
+    }
 
     drivers.forEach((driverId) => {
       void this.offerManager.dispatchTripToDriver(io, driverId, tripId, {
