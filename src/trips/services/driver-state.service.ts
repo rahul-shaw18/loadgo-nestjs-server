@@ -1,7 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { TripId, tripIdKey, tripIdsEqual } from '../utils/trip-id.util';
 
-export type DriverAvailability = 'online' | 'on_trip' | 'offline' | 'reconnecting';
+export type DriverAvailability =
+  | 'online'
+  | 'on_trip'
+  | 'offline'
+  | 'reconnecting';
 
 interface DriverState {
   status: DriverAvailability;

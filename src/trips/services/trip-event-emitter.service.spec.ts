@@ -26,7 +26,8 @@ describe('TripEventEmitterService — trip event scoping', () => {
   let roomMembers: Set<string>;
   let io: import('socket.io').Server;
 
-  const socketOfDriver = (driverId: string | number) => `socket-driver-${driverId}`;
+  const socketOfDriver = (driverId: string | number) =>
+    `socket-driver-${driverId}`;
   const socketOfUser = (id: string | number) => `socket-user-${id}`;
 
   const recipientsOf = (event: string): string[] =>
@@ -80,9 +81,7 @@ describe('TripEventEmitterService — trip event scoping', () => {
 
       const recipients = recipientsOf(EVENTS.TRIP_ACCEPTED_BY_OTHER_DRIVER);
 
-      expect(recipients.sort()).toEqual(
-        poolDrivers.map(socketOfDriver).sort(),
-      );
+      expect(recipients.sort()).toEqual(poolDrivers.map(socketOfDriver).sort());
       expect(recipients).not.toContain(socketOfDriver(driverA));
       expect(recipients).not.toContain(socketOfDriver(unrelatedDriver));
       expect(recipients).not.toContain(socketOfUser(userId));
@@ -114,9 +113,7 @@ describe('TripEventEmitterService — trip event scoping', () => {
 
       expect(recipients).toContain('trip_500');
       expect(recipients).toEqual(
-        expect.arrayContaining(
-          [driverA, ...poolDrivers].map(socketOfDriver),
-        ),
+        expect.arrayContaining([driverA, ...poolDrivers].map(socketOfDriver)),
       );
       expect(recipients).not.toContain(socketOfDriver(unrelatedDriver));
     });
@@ -153,7 +150,13 @@ describe('TripEventEmitterService — trip event scoping', () => {
 
   describe('pool targeting', () => {
     it('excludes drivers that never held the trip', () => {
-      service.emitToPoolDrivers(io, tripId, EVENTS.TRIP_REVOKED, { tripId }, 'test');
+      service.emitToPoolDrivers(
+        io,
+        tripId,
+        EVENTS.TRIP_REVOKED,
+        { tripId },
+        'test',
+      );
 
       expect(recipientsOf(EVENTS.TRIP_REVOKED)).not.toContain(
         socketOfDriver(unrelatedDriver),
@@ -166,9 +169,7 @@ describe('TripEventEmitterService — trip event scoping', () => {
       );
       expect(
         service.getTripPoolDriverIds(tripId, [unrelatedDriver]).sort(),
-      ).toEqual(
-        [driverA, ...poolDrivers, unrelatedDriver].map(String).sort(),
-      );
+      ).toEqual([driverA, ...poolDrivers, unrelatedDriver].map(String).sort());
     });
   });
 

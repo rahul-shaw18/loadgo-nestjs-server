@@ -1,4 +1,7 @@
-import { TripRequestTimeoutService, TRIP_REQUEST_TIMEOUT_MESSAGE } from './trip-request-timeout.service';
+import {
+  TripRequestTimeoutService,
+  TRIP_REQUEST_TIMEOUT_MESSAGE,
+} from './trip-request-timeout.service';
 import { DriverQueueService } from './driver-queue.service';
 import { OfferManagerService } from './offer-manager.service';
 import { TripEventEmitterService } from './trip-event-emitter.service';
@@ -24,7 +27,9 @@ describe('TripRequestTimeoutService', () => {
     Pick<TripEventEmitterService, 'emitDirectToUser' | 'emitDirectToDriver'>
   >;
   let tripParticipants: TripParticipantsService;
-  let connectionManager: jest.Mocked<Pick<ConnectionManagerService, 'leaveTripRoom'>>;
+  let connectionManager: jest.Mocked<
+    Pick<ConnectionManagerService, 'leaveTripRoom'>
+  >;
   let backendApi: jest.Mocked<Pick<BackendApiService, 'invalidateTripCache'>>;
 
   const io = {} as import('socket.io').Server;

@@ -18,7 +18,9 @@ describe('OfferManagerService', () => {
     Pick<ConnectionManagerService, 'getDriverSocketId'>
   >;
   let backendApi: jest.Mocked<Pick<BackendApiService, 'fetchTripStatus'>>;
-  let tripEventEmitter: jest.Mocked<Pick<TripEventEmitterService, 'emitToTripRoom'>>;
+  let tripEventEmitter: jest.Mocked<
+    Pick<TripEventEmitterService, 'emitToTripRoom'>
+  >;
 
   beforeEach(() => {
     jest.useFakeTimers();
@@ -121,10 +123,11 @@ describe('OfferManagerService', () => {
       driverQueue.addTripToDriver(93, 1009);
       driverQueue.addTripToDriver(93, 1012);
 
-      backendApi.fetchTripStatus.mockImplementation(async (tripId) => {
-        if (tripId === 1009) return TRIP_STATUS.ACCEPTED;
-        return TRIP_STATUS.REQUESTED;
-      });
+      backendApi.fetchTripStatus.mockImplementation((tripId) =>
+        Promise.resolve(
+          tripId === 1009 ? TRIP_STATUS.ACCEPTED : TRIP_STATUS.REQUESTED,
+        ),
+      );
 
       await service.advanceToNextOffer(io, 93, 'test');
 
@@ -154,10 +157,10 @@ describe('OfferManagerService', () => {
       driverQueue.addTripToDriver(93, 1047);
       driverQueue.addTripToDriver(93, 1048);
 
-      backendApi.fetchTripStatus.mockImplementation(async (tripId) => {
-        if (tripId === 1046) return null;
-        if (tripId === 1047) return TRIP_STATUS.ACCEPTED;
-        return TRIP_STATUS.REQUESTED;
+      backendApi.fetchTripStatus.mockImplementation((tripId) => {
+        if (tripId === 1046) return Promise.resolve(null);
+        if (tripId === 1047) return Promise.resolve(TRIP_STATUS.ACCEPTED);
+        return Promise.resolve(TRIP_STATUS.REQUESTED);
       });
 
       await service.advanceToNextOffer(io, 93, 'test');
@@ -174,10 +177,11 @@ describe('OfferManagerService', () => {
       driverQueue.addTripToDriver(93, 1046);
       driverQueue.addTripToDriver(93, 1047);
 
-      backendApi.fetchTripStatus.mockImplementation(async (tripId) => {
-        if (tripId === 1046) return TRIP_STATUS.COMPLETED;
-        return TRIP_STATUS.REQUESTED;
-      });
+      backendApi.fetchTripStatus.mockImplementation((tripId) =>
+        Promise.resolve(
+          tripId === 1046 ? TRIP_STATUS.COMPLETED : TRIP_STATUS.REQUESTED,
+        ),
+      );
 
       await service.advanceToNextOffer(io, 93, 'reject');
 

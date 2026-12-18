@@ -34,16 +34,19 @@ import {
   SOCKET_PING_TIMEOUT_MS,
   TRIP_STATUS,
 } from '../../config/app.config';
-import { normalizeTripId, TripId, tripIdKey, tripIdsEqual } from '../utils/trip-id.util';
+import {
+  normalizeStartOtp,
+  normalizeTripId,
+  TripId,
+  tripIdKey,
+  tripIdsEqual,
+} from '../utils/trip-id.util';
 import {
   DriverCoordinatePayload,
   DriverCoordinates,
   resolveDriverCoordinates,
 } from '../utils/coordinates.util';
-import {
-  TripCompletedSocketDto,
-  TripStartedSocketDto,
-} from '../dto/trip.dto';
+import { TripCompletedSocketDto, TripStartedSocketDto } from '../dto/trip.dto';
 
 @WebSocketGateway({
   cors: { origin: '*' },
@@ -82,14 +85,14 @@ export class TripsGateway
     private readonly tripRequestTimeout: TripRequestTimeoutService,
   ) {}
 
-  afterInit(server: Server) {
+  afterInit() {
     this.logger.log('WebSocket Gateway initialized');
     this.rejectionCooldown.setExpireHandler((driverId, tripId) =>
       this.handleRejectionCooldownExpired(driverId, tripId),
     );
   }
 
-  handleConnection(client: Socket, ...args: any[]) {
+  handleConnection(client: Socket) {
     this.logger.log(`New socket connection: ${client.id}`);
   }
 
@@ -137,7 +140,8 @@ export class TripsGateway
     driverId: string,
     fn: () => Promise<T>,
   ): Promise<T> {
-    const previous = this.driverRegisterChains.get(driverId) ?? Promise.resolve();
+    const previous =
+      this.driverRegisterChains.get(driverId) ?? Promise.resolve();
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -216,9 +220,7 @@ export class TripsGateway
   }
 
   private emitDriverConnectionEvent(
-    event:
-      | typeof EVENTS.DRIVER_DISCONNECTED
-      | typeof EVENTS.DRIVER_RECONNECTED,
+    event: typeof EVENTS.DRIVER_DISCONNECTED,
     tripId: TripId,
     driverId: string | number,
   ): void {
@@ -315,9 +317,7 @@ export class TripsGateway
       );
       client.emit(EVENTS.DRIVER_LOCATION_UPDATE, lastLocation);
     } else {
-      this.logger.log(
-        `[rejoin-sync] No cached location for trip ${tripId}`,
-      );
+      this.logger.log(`[rejoin-sync] No cached location for trip ${tripId}`);
     }
   }
 
@@ -485,7 +485,9 @@ export class TripsGateway
       driverId,
       latitude,
       longitude,
-      ...(payload.heading !== undefined && { heading: Number(payload.heading) }),
+      ...(payload.heading !== undefined && {
+        heading: Number(payload.heading),
+      }),
       ...(payload.speed !== undefined && { speed: Number(payload.speed) }),
       timestamp: payload.timestamp ?? now,
     };
@@ -570,7 +572,11 @@ export class TripsGateway
       }
 
       this.connectionManager.addDriver(driverId, client.id);
-      this.connectionManager.joinDriverPersonalRoom(this.server, driverId, client);
+      this.connectionManager.joinDriverPersonalRoom(
+        this.server,
+        driverId,
+        client,
+      );
       this.disconnectGrace.cancelDriverCleanup(driverId);
 
       if (this.driverState.isReconnecting(driverId)) {
@@ -607,7 +613,9 @@ export class TripsGateway
         }
       } else {
         this.clearDriverTripAssociation(driverId, previousTripId);
-        this.logger.log(`[rejoin] Driver ${driverId} registered (no active trip)`);
+        this.logger.log(
+          `[rejoin] Driver ${driverId} registered (no active trip)`,
+        );
       }
 
       this.socketRegistration.recordDriverRegister(
@@ -705,12 +713,16 @@ export class TripsGateway
       vehicleNo?: string;
     },
   ): Promise<SocketAck> {
-    this.logger.log(`Received ${EVENTS.TRIP_ACCEPTED} from socket ${client.id} with payload: ${JSON.stringify(payload)}`);
+    this.logger.log(
+      `Received ${EVENTS.TRIP_ACCEPTED} from socket ${client.id} with payload: ${JSON.stringify(payload)}`,
+    );
     const normalizedTripId = normalizeTripId(payload?.tripId);
     const driverId = this.resolveDriverId(client, payload?.driverId);
 
     if (!driverId) {
-      this.logger.warn('TRIP_ACCEPTED from unregistered or mismatched driver socket');
+      this.logger.warn(
+        'TRIP_ACCEPTED from unregistered or mismatched driver socket',
+      );
       return { ok: false, message: 'Driver not registered' };
     }
 
@@ -730,6 +742,14 @@ export class TripsGateway
     if (!result.valid) {
       this.offerManager.clearOffer(driverId);
       this.offerManager.offerNextTrip(this.server, driverId);
+      // A tap that lands just after someone else won has no offer left.
+      const winner = this.acceptanceCache.get(normalizedTripId);
+      if (winner && String(winner.driverId) !== String(driverId)) {
+        return {
+          ok: false,
+          message: 'Trip already accepted by another driver',
+        };
+      }
       return { ok: false, message: 'No valid offer for this trip' };
     }
 
@@ -863,6 +883,7 @@ export class TripsGateway
       vehicleNo,
       lat: coordinates.lat,
       lng: coordinates.lng,
+      otp: normalizeStartOtp(payload?.otp),
       broadcastPayload: {
         tripId,
         driverId,

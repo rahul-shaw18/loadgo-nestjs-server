@@ -4,6 +4,8 @@ import {
   Body,
   Logger,
   Res,
+  HttpCode,
+  UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiTags, ApiOperation, ApiResponse, ApiBody } from '@nestjs/swagger';
@@ -17,8 +19,13 @@ import { DriverStateService } from '../services/driver-state.service';
 import { TripRejectionCooldownService } from '../services/trip-rejection-cooldown.service';
 import { TripAcceptanceCacheService } from '../services/trip-acceptance-cache.service';
 import { TripRequestTimeoutService } from '../services/trip-request-timeout.service';
-import { NotifyNewTripDto, TripStatusUpdateDto } from '../dto/trip.dto';
-import { TripId } from '../utils/trip-id.util';
+import {
+  DriverArrivedDto,
+  NotifyNewTripDto,
+  TripStatusUpdateDto,
+} from '../dto/trip.dto';
+import { SharedSecretGuard } from '../auth/shared-secret.guard';
+import { TripId, tripIdsEqual } from '../utils/trip-id.util';
 import { EVENTS } from '../../config/events.constant';
 import { TripsGateway } from '../gateways/trips.gateway';
 
@@ -89,7 +96,7 @@ export class TripsController {
     this.logger.log(
       `[notify-new-trip] Received payload: ${JSON.stringify(payload)}`,
     );
-    const { tripId, drivers, userId } = payload;
+    const { tripId, drivers, userId, queueIfNotReady } = payload;
     const io = this.tripsGateway.server;
 
     if (userId) {
@@ -129,13 +136,107 @@ export class TripsController {
     );
     this.rejectionCooldown.clearAllForTrip(tripId);
 
+    // Read before dispatching, for PHP's delivery log (and its push to
+    // disconnected drivers). Older PHP ignores the field.
+    const delivery = Object.fromEntries(
+      drivers.map((driverId) => [
+        String(driverId),
+        this.deliveryState(driverId, tripId),
+      ]),
+    );
+
+    // Dispatch skips a driver who is not registered yet. Queued here, the offer
+    // goes out from the recovery step when they register.
+    if (queueIfNotReady) {
+      for (const driverId of drivers) {
+        const state = delivery[String(driverId)];
+        if (state === 'not_ready' || state === 'disconnected') {
+          this.driverQueue.ensureTripInQueue(driverId, tripId);
+        }
+      }
+    }
+
     drivers.forEach((driverId) => {
       void this.offerManager.dispatchTripToDriver(io, driverId, tripId, {
         context: 'notify-new-trip',
       });
     });
 
-    return res.json({ ok: true });
+    return res.json({ ok: true, delivery });
+  }
+
+  /** Whether an offer for this trip can go to the driver right now. */
+  private deliveryState(
+    driverId: string | number,
+    tripId: TripId,
+  ): 'on_trip' | 'disconnected' | 'not_ready' | 'busy' | 'connected' {
+    if (this.driverState.isOnTrip(driverId)) return 'on_trip';
+    if (!this.connectionManager.getDriverSocketId(driverId)) {
+      return 'disconnected';
+    }
+    if (!this.driverState.canReceiveOffers(driverId)) return 'not_ready';
+    const offer = this.offerManager.getOffer(driverId);
+    if (offer && !tripIdsEqual(offer.tripId, tripId)) return 'busy';
+    return 'connected';
+  }
+
+  @Post('driver-arrived')
+  @HttpCode(200)
+  @UseGuards(SharedSecretGuard)
+  @ApiOperation({
+    summary: 'Tell the customer and driver that the driver has arrived',
+    description:
+      'Called by the main backend after it records the first arrival at pickup ' +
+      'or drop. Emits DRIVER_ARRIVED_PICKUP / DRIVER_ARRIVED_DROP with the same ' +
+      'body to the trip room (customer and assigned driver). Trip status does ' +
+      'not change.',
+  })
+  @ApiBody({ type: DriverArrivedDto })
+  @ApiResponse({
+    status: 200,
+    description: 'Accepted (offline apps refetch the trip on reconnect)',
+    schema: { example: { ok: true } },
+  })
+  driverArrived(@Body() payload: DriverArrivedDto) {
+    const { tripId, milestone, driverId, userId } = payload;
+    const event =
+      milestone === 'arrived_pickup'
+        ? EVENTS.DRIVER_ARRIVED_PICKUP
+        : EVENTS.DRIVER_ARRIVED_DROP;
+    const io = this.tripsGateway.server;
+
+    if (!io) {
+      this.logger.error('[driver-arrived] Socket.IO server is not initialized');
+      return { ok: false, message: 'Socket server not ready' };
+    }
+
+    if (this.tripRequestTimeout.isTerminal(tripId)) {
+      this.logger.log(
+        `[driver-arrived] Trip ${tripId} is terminal — ignoring ${event}`,
+      );
+      return { ok: true, duplicate: true };
+    }
+
+    // Remembered so later room events still reach both after a server restart.
+    if (driverId) {
+      this.tripParticipants.setDriver(tripId, driverId);
+    }
+    if (userId) {
+      this.tripParticipants.setUser(tripId, userId);
+    }
+
+    // Joins both online participants to the room, so one room emit reaches
+    // each of them exactly once.
+    this.tripEventEmitter.emitToTripRoom(
+      io,
+      tripId,
+      event,
+      { ...payload, event },
+      'driver-arrived',
+      { driverId, userId },
+    );
+
+    return { ok: true };
   }
 
   @Post('trip-status-update')
@@ -336,9 +437,10 @@ export class TripsController {
       );
       return { ok: true };
     } catch (error) {
+      const err = error as Error;
       this.logger.error(
-        `[trip-status-update] Error: ${error.message}`,
-        error.stack,
+        `[trip-status-update] Error: ${err.message}`,
+        err.stack,
       );
       return {
         ok: false,

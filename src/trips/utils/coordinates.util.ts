@@ -14,12 +14,12 @@ export function parseCoordinate(value: CoordinateInput): number | null {
   return numeric;
 }
 
-export function isValidCoordinatePair(latitude: number, longitude: number): boolean {
+export function isValidCoordinatePair(
+  latitude: number,
+  longitude: number,
+): boolean {
   return (
-    latitude >= -90 &&
-    latitude <= 90 &&
-    longitude >= -180 &&
-    longitude <= 180
+    latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180
   );
 }
 
