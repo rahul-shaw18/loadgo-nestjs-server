@@ -379,10 +379,23 @@ export class TripLifecycleService {
       });
 
       if (!updated) {
-        // Shown to the driver as is, so no server wording.
+        // Shown to the driver as is, so no server wording. Only say the trip
+        // is gone when it is; a server error is worth another try.
+        // The status read just before the PATCH is still cached: read it again.
+        this.backendApi.invalidateTripCache(params.tripId);
+        const status = await this.backendApi.fetchTripStatus(params.tripId);
+        const gone: number[] = [
+          TRIP_STATUS.COMPLETED,
+          TRIP_STATUS.CANCELLED_BY_USER,
+          TRIP_STATUS.CANCELLED_BY_DRIVER,
+          TRIP_STATUS.REQUEST_TIMEOUT,
+        ];
         return {
           ok: false,
-          message: 'Trip unavailable. It was cancelled or has expired.',
+          message:
+            status !== null && gone.includes(status)
+              ? 'Trip unavailable. It was cancelled or has expired.'
+              : 'Could not accept the trip. Please try again.',
         };
       }
 
