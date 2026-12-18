@@ -341,22 +341,31 @@ describe('TripLifecycleService', () => {
     });
   });
   it.each([
-    [TRIP_STATUS.CANCELLED_BY_USER, 'Trip unavailable. It was cancelled or has expired.'],
-    [TRIP_STATUS.REQUEST_TIMEOUT, 'Trip unavailable. It was cancelled or has expired.'],
+    [
+      TRIP_STATUS.CANCELLED_BY_USER,
+      'Trip unavailable. It was cancelled or has expired.',
+    ],
+    [
+      TRIP_STATUS.REQUEST_TIMEOUT,
+      'Trip unavailable. It was cancelled or has expired.',
+    ],
     [TRIP_STATUS.REQUESTED, 'Could not accept the trip. Please try again.'],
     [null, 'Could not accept the trip. Please try again.'],
-  ])('words a refused accept by the trip status (%s)', async (status, message) => {
-    backendApi.fetchTripStatus.mockResolvedValue(status as never);
-    backendApi.updateTripStatus.mockResolvedValue(false);
+  ])(
+    'words a refused accept by the trip status (%s)',
+    async (status, message) => {
+      backendApi.fetchTripStatus.mockResolvedValue(status as never);
+      backendApi.updateTripStatus.mockResolvedValue(false);
 
-    const ack = await service.processAcceptLifecycle(io, client, {
-      tripId: 901,
-      driverId: '88',
-      context: 'test',
-    } as never);
+      const ack = await service.processAcceptLifecycle(io, client, {
+        tripId: 901,
+        driverId: '88',
+        context: 'test',
+      } as never);
 
-    expect(ack).toEqual({ ok: false, message });
-  });
+      expect(ack).toEqual({ ok: false, message });
+    },
+  );
 
   it('does not word a refused accept from the status cached before it', async () => {
     let cached = true;
