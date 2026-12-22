@@ -11,6 +11,7 @@ describe('notify-new-trip with queueIfNotReady', () => {
       mock({
         dispatchTripToDriver: jest.fn().mockResolvedValue('skipped'),
         getOffer: () => null,
+        markPushedByPhp: jest.fn(),
       }),
       mock({ getDriverSocketId: () => (ready ? 'socket' : undefined) }),
       mock({}),

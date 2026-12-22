@@ -15,6 +15,7 @@ describe('notify-new-trip delivery state', () => {
           return tripId === undefined ? null : { tripId };
         },
         dispatchTripToDriver: () => Promise.resolve('added'),
+        markPushedByPhp: () => undefined,
       } as never,
       {
         getDriverSocketId: (id: unknown) => opts.sockets?.[String(id)],

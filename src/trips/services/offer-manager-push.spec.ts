@@ -68,4 +68,16 @@ describe('OfferManagerService offer push when the driver has no socket', () => {
     expect(emit).toHaveBeenCalledTimes(1);
     expect(sendTripOfferPush).toHaveBeenCalledTimes(1);
   });
+
+  it('leaves the first push to PHP, and takes over after that window', async () => {
+    driverQueue.addTripToDriver(98, 1460);
+    service.markPushedByPhp(98, 1460);
+
+    await service.advanceToNextOffer(io, 98, 'test');
+    expect(sendTripOfferPush).not.toHaveBeenCalled();
+
+    jest.advanceTimersByTime(61_000);
+    await service.advanceToNextOffer(io, 98, 'test');
+    expect(sendTripOfferPush).toHaveBeenCalledTimes(1);
+  });
 });

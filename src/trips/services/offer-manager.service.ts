@@ -140,6 +140,17 @@ export class OfferManagerService {
   /** driver:trip -> when an offer push was last sent (see OFFER_PUSH_DEDUPE_MS). */
   private readonly offerPushSentAt = new Map<string, number>();
 
+  /**
+   * PHP itself pushes to a driver reported 'disconnected' in the
+   * /notify-new-trip reply, so Nest sends none for that offer window.
+   */
+  markPushedByPhp(driverId: string | number, tripId: TripId): void {
+    this.offerPushSentAt.set(
+      `${String(driverId)}:${tripIdKey(tripId)}`,
+      Date.now() - OFFER_PUSH_DEDUPE_MS + SCREEN_TIMER_MS,
+    );
+  }
+
   private maybeSendOfferPush(
     driverId: string,
     queueEntry: QueueEntry,

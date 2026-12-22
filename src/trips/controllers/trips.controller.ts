@@ -161,6 +161,9 @@ export class TripsController {
     }
 
     drivers.forEach((driverId) => {
+      if (delivery[String(driverId)] === 'disconnected') {
+        this.offerManager.markPushedByPhp(driverId, tripId);
+      }
       void this.offerManager.dispatchTripToDriver(io, driverId, tripId, {
         context: 'notify-new-trip',
       });
