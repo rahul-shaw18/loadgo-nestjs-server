@@ -6,6 +6,12 @@ export interface QueueEntry {
   tripId: TripId;
   addedAt: number;
   bgExpireAt: number;
+  /**
+   * R8: when this driver's on-screen window for the trip ends (epoch ms).
+   * Set on the first INCOMING_TRIP; a reconnect re-sends the same window
+   * instead of starting a new 60 s one.
+   */
+  offerExpiresAt?: number;
 }
 
 export type QueueTripResult = 'added' | 'exists';

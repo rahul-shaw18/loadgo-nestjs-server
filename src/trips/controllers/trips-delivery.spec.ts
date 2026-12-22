@@ -15,6 +15,7 @@ describe('notify-new-trip delivery state', () => {
           return tripId === undefined ? null : { tripId };
         },
         dispatchTripToDriver: () => Promise.resolve('added'),
+        markPushedByPhp: () => undefined,
       } as never,
       {
         getDriverSocketId: (id: unknown) => opts.sockets?.[String(id)],
@@ -31,6 +32,7 @@ describe('notify-new-trip delivery state', () => {
       {} as never,
       {} as never,
       { server: {} } as never,
+      { reset: () => undefined } as never,
     );
     const json = jest.fn<void, [{ delivery: Record<string, string> }]>();
     controller.notifyNewTrip(

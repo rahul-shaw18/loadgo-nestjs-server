@@ -12,6 +12,7 @@ import { PendingTerminalService } from './pending-terminal.service';
 import { DriverDisconnectTrackerService } from './driver-disconnect-tracker.service';
 import { TripAcceptanceCacheService } from './trip-acceptance-cache.service';
 import { TripRequestTimeoutService } from './trip-request-timeout.service';
+import { TripStatusRegistryService } from './trip-status-registry.service';
 import { TRIP_STATUS } from '../../config/app.config';
 import { EVENTS } from '../../config/events.constant';
 
@@ -26,9 +27,12 @@ describe('TripLifecycleService', () => {
       | 'updateTripStatus'
       | 'updateTripStatusDetailed'
       | 'fetchTripStatus'
+      | 'fetchTripSnapshot'
       | 'invalidateTripCache'
     >
   >;
+  let registry: TripStatusRegistryService;
+  let emitToTripRoom: jest.Mock;
   let offerManager: jest.Mocked<
     Pick<
       OfferManagerService,
@@ -59,7 +63,15 @@ describe('TripLifecycleService', () => {
         ok: await backendApi.updateTripStatus(params),
       })),
       fetchTripStatus: jest.fn().mockResolvedValue(TRIP_STATUS.ACCEPTED),
+      // Follows the status mock unless a test names the driver.
+      fetchTripSnapshot: jest.fn(async (tripId) => ({
+        status: await backendApi.fetchTripStatus(tripId),
+        driverId: null,
+        fare: null,
+      })),
     };
+    registry = new TripStatusRegistryService();
+    emitToTripRoom = jest.fn();
 
     offerManager = {
       clearAllOffersForTrip: jest.fn(),
@@ -83,7 +95,7 @@ describe('TripLifecycleService', () => {
       { clear: jest.fn() } as unknown as LocationCacheService,
       offerManager as unknown as OfferManagerService,
       {
-        emitToTripRoom: jest.fn(),
+        emitToTripRoom,
         emitTripCancelledByUser: jest.fn(),
         getTripPoolDriverIds: jest.fn().mockReturnValue([]),
         getRoomDebugInfo: jest.fn().mockReturnValue('room-debug'),
@@ -102,6 +114,7 @@ describe('TripLifecycleService', () => {
       {
         isTerminal: jest.fn().mockReturnValue(false),
       } as unknown as TripRequestTimeoutService,
+      registry,
     );
   });
 
@@ -418,7 +431,69 @@ describe('TripLifecycleService', () => {
     expect(second).toEqual({
       ok: false,
       message: 'Trip already accepted by another driver',
+      code: 'TRIP_TAKEN',
     });
     expect(backendApi.updateTripStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds back the PHP callback while its own PATCH is in flight', async () => {
+    let inFlightDuringPatch = false;
+    backendApi.updateTripStatus.mockImplementation(() => {
+      inFlightDuringPatch = !registry.checkRemoteUpdate(
+        882,
+        TRIP_STATUS.STARTED,
+      ).broadcast;
+      return Promise.resolve(true);
+    });
+
+    const result = await service.processDriverLifecycle(io, client, {
+      event: EVENTS.TRIP_STARTED,
+      status: TRIP_STATUS.STARTED,
+      tripId: 882,
+      driverId: '93',
+      lat: '1',
+      lng: '2',
+      broadcastPayload: { tripId: 882 },
+      context: 'test-start',
+    });
+
+    expect(result.ok).toBe(true);
+    expect(inFlightDuringPatch).toBe(true);
+    expect(emitToTripRoom).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a driver PHP says lost the trip, even with nothing cached', async () => {
+    backendApi.fetchTripSnapshot.mockResolvedValue({
+      status: TRIP_STATUS.ACCEPTED,
+      driverId: '55',
+      fare: null,
+    });
+
+    const result = await service.processAcceptLifecycle(io, client, {
+      tripId: 882,
+      driverId: '93',
+      broadcastPayload: { tripId: 882 },
+      context: 'test-accept',
+    });
+
+    expect(result).toMatchObject({ ok: false, code: 'TRIP_TAKEN' });
+    expect(acceptanceCache.get(882)).toBeNull();
+    expect(backendApi.updateTripStatus).not.toHaveBeenCalled();
+  });
+
+  it('reports a cancel on an expired trip as done', async () => {
+    backendApi.fetchTripStatus.mockResolvedValue(TRIP_STATUS.REQUEST_TIMEOUT);
+
+    const result = await service.processUserLifecycle(io, client, {
+      event: EVENTS.TRIP_CANCELLED_BY_USER,
+      status: TRIP_STATUS.CANCELLED_BY_USER,
+      tripId: 882,
+      userId: 7,
+      broadcastPayload: { tripId: 882 },
+      context: 'test-cancel',
+    });
+
+    expect(result).toMatchObject({ ok: true, duplicate: true, status: 8 });
+    expect(backendApi.updateTripStatus).not.toHaveBeenCalled();
   });
 });
