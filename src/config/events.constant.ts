@@ -4,6 +4,7 @@ export const EVENTS = {
   // ─── Driver ↔ Server (socket) ───────────────────────────────────────────────
   REGISTER_DRIVER: 'REGISTER_DRIVER',
   DRIVER_LOCATION: 'DRIVER_LOCATION',
+  DRIVER_OFFLINE: 'DRIVER_OFFLINE',
 
   // ─── Server → Driver (socket) ──────────────────────────────────────────────
   INCOMING_TRIP: 'INCOMING_TRIP',

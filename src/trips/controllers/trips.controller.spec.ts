@@ -21,6 +21,7 @@ describe('notify-new-trip with queueIfNotReady', () => {
       mock({}),
       mock({}),
       mock({ server: {} }),
+      mock({ reset: jest.fn() }),
     );
     const res = { json: jest.fn() } as unknown as Response;
     controller.notifyNewTrip({ tripId: 7, drivers: [5], queueIfNotReady }, res);

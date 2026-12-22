@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Post,
   Body,
@@ -28,6 +29,7 @@ import { SharedSecretGuard } from '../auth/shared-secret.guard';
 import { TripId, tripIdsEqual } from '../utils/trip-id.util';
 import { EVENTS } from '../../config/events.constant';
 import { TripsGateway } from '../gateways/trips.gateway';
+import { TripStatusRegistryService } from '../services/trip-status-registry.service';
 
 const STATUS = {
   REQUESTED: 1,
@@ -68,6 +70,7 @@ export class TripsController {
     private readonly acceptanceCache: TripAcceptanceCacheService,
     private readonly tripRequestTimeout: TripRequestTimeoutService,
     private readonly tripsGateway: TripsGateway,
+    private readonly statusRegistry: TripStatusRegistryService,
   ) {}
 
   private clearTripTrackingState(tripId: TripId) {
@@ -135,6 +138,7 @@ export class TripsController {
           : ''),
     );
     this.rejectionCooldown.clearAllForTrip(tripId);
+    this.statusRegistry.reset(tripId);
 
     // Read before dispatching, for PHP's delivery log (and its push to
     // disconnected drivers). Older PHP ignores the field.
@@ -291,6 +295,26 @@ export class TripsController {
         return { ok: true, duplicate: true };
       }
 
+      if (!(statusCode in STATUS_LABELS) || statusCode === STATUS.REQUESTED) {
+        throw new BadRequestException({
+          ok: false,
+          message: `Invalid status code: ${statusCode}`,
+        });
+      }
+
+      // R5: PHP calls this endpoint from inside the PATCH that a socket handler
+      // sent, so the same change used to be broadcast twice; late or repeated
+      // callbacks also sent the customer backwards (TRIP_STARTED after
+      // TRIP_COMPLETED). PHP's update itself is never refused here; only the
+      // repeated broadcast is skipped.
+      const gate = this.statusRegistry.checkRemoteUpdate(tripId, statusCode);
+      if (!gate.broadcast) {
+        this.logger.log(
+          `[trip-status-update] Not broadcasting ${statusLabel} for trip ${tripId}: ${gate.reason}`,
+        );
+        return { ok: true, duplicate: true };
+      }
+
       if (driverId) {
         this.tripParticipants.setDriver(tripId, driverId);
       }
@@ -428,15 +452,22 @@ export class TripsController {
           break;
         }
         default: {
-          return { ok: false, message: `Invalid status code: ${statusCode}` };
+          throw new BadRequestException({
+            ok: false,
+            message: `Invalid status code: ${statusCode}`,
+          });
         }
       }
 
+      this.statusRegistry.recordBroadcast(tripId, statusCode);
       this.logger.log(
         `[trip-status-update] Completed ${statusLabel} for trip ${tripId}`,
       );
       return { ok: true };
     } catch (error) {
+      if (error instanceof BadRequestException) {
+        throw error;
+      }
       const err = error as Error;
       this.logger.error(
         `[trip-status-update] Error: ${err.message}`,
