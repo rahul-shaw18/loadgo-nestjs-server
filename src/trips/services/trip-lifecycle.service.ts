@@ -16,6 +16,10 @@ import { TripRejectionCooldownService } from './trip-rejection-cooldown.service'
 import { TripRequestTimeoutService } from './trip-request-timeout.service';
 import { EVENTS } from '../../config/events.constant';
 import { TripId } from '../utils/trip-id.util';
+import {
+  TERMINAL_TRIP_STATUSES,
+  TripStatusRegistryService,
+} from './trip-status-registry.service';
 
 export interface SocketAck {
   ok: boolean;
@@ -29,6 +33,29 @@ export interface SocketAck {
   distanceMeters?: number;
   maxDistanceMeters?: number;
   backendStatus?: number;
+  /** Set when another driver holds the trip. Older apps ignore it. */
+  code?: 'TRIP_TAKEN';
+  /** Trip status, when a request found the trip already there or ended. */
+  status?: number;
+}
+
+const STATUS_TEXT: Record<number, string> = {
+  1: 'still searching',
+  2: 'already accepted',
+  3: 'revoked',
+  4: 'already started',
+  5: 'already completed',
+  6: 'cancelled by the customer',
+  7: 'cancelled by the driver',
+  8: 'expired (no driver found)',
+};
+
+const ACCEPT_LOOKUP_TIMEOUT_MS = 3000;
+
+function describeStatus(status: number | null): string {
+  return status === null
+    ? 'unknown'
+    : (STATUS_TEXT[status] ?? `status ${status}`);
 }
 
 /** The PHP refusal details an ack carries next to the unchanged generic message. */
@@ -77,6 +104,7 @@ export class TripLifecycleService {
     private readonly acceptanceCache: TripAcceptanceCacheService,
     private readonly rejectionCooldown: TripRejectionCooldownService,
     private readonly tripRequestTimeout: TripRequestTimeoutService,
+    private readonly statusRegistry: TripStatusRegistryService,
   ) {}
 
   private rejectIfTerminal(tripId: TripId, context: string): SocketAck | null {
@@ -162,23 +190,37 @@ export class TripLifecycleService {
     this.cleanupTerminalTrip(io, tripId);
   }
 
-  private async isStatusAlreadyApplied(
-    tripId: TripId,
+  /**
+   * The lookup also returns finished trips. "Further along" only counts while
+   * the trip is still live; a finished trip counts only for the same status.
+   * Otherwise send the PATCH and let PHP refuse it, so an app never gets a
+   * success for a completed, cancelled or expired trip it did not finish.
+   */
+  private isAlreadyApplied(
+    currentStatus: number | null,
     targetStatus: number,
-  ): Promise<boolean> {
-    const currentStatus = await this.backendApi.fetchTripStatus(tripId);
+  ): boolean {
     if (currentStatus === null) {
       return false;
     }
-
-    // The lookup also returns finished trips. "Further along" only counts while
-    // the trip is still live; a finished trip counts only for the same status.
-    // Otherwise send the PATCH and let PHP refuse it, so an app never gets a
-    // success for a completed, cancelled or expired trip it did not finish.
     return (
       currentStatus === targetStatus ||
       (currentStatus <= TRIP_STATUS.STARTED && currentStatus > targetStatus)
     );
+  }
+
+  /** PATCH to PHP while REST callbacks for the same status are held back. */
+  private async holdingCallbacks<T>(
+    tripId: TripId,
+    status: number,
+    write: () => Promise<T>,
+  ): Promise<T> {
+    this.statusRegistry.beginLocalWrite(tripId, status);
+    try {
+      return await write();
+    } finally {
+      this.statusRegistry.endLocalWrite(tripId, status);
+    }
   }
 
   async processDriverLifecycle(
@@ -224,9 +266,10 @@ export class TripLifecycleService {
     }
 
     try {
-      if (await this.isStatusAlreadyApplied(params.tripId, params.status)) {
+      const current = await this.backendApi.fetchTripStatus(params.tripId);
+      if (this.isAlreadyApplied(current, params.status)) {
         this.logger.log(
-          `[${params.context}] ${params.event} ignored trip ${params.tripId} — status already >= ${params.status}`,
+          `[${params.context}] ${params.event} ignored trip ${params.tripId} — already applied (status ${current})`,
         );
         return { ok: true, duplicate: true, tripId: params.tripId };
       }
@@ -235,20 +278,25 @@ export class TripLifecycleService {
         `[${params.context}] PATCH status ${params.status} for trip ${params.tripId} driver ${params.driverId}`,
       );
 
-      const { ok: updated, rejection } =
-        await this.backendApi.updateTripStatusDetailed({
-          tripId: params.tripId,
-          status: params.status,
-          driverId: params.driverId,
-          reason: params.reason,
-          vehicleNo:
-            params.vehicleNo ?? this.driverState.getVehicleNo(params.driverId),
-          driversFeedback: params.driversFeedback,
-          usersRating: params.usersRating,
-          lat: params.lat,
-          lng: params.lng,
-          otp: params.otp,
-        });
+      const { ok: updated, rejection } = await this.holdingCallbacks(
+        params.tripId,
+        params.status,
+        () =>
+          this.backendApi.updateTripStatusDetailed({
+            tripId: params.tripId,
+            status: params.status,
+            driverId: params.driverId,
+            reason: params.reason,
+            vehicleNo:
+              params.vehicleNo ??
+              this.driverState.getVehicleNo(params.driverId),
+            driversFeedback: params.driversFeedback,
+            usersRating: params.usersRating,
+            lat: params.lat,
+            lng: params.lng,
+            otp: params.otp,
+          }),
+      );
 
       if (!updated) {
         // A refusal that names its reason (e.g. TOO_FAR) is final: nothing may
@@ -282,6 +330,7 @@ export class TripLifecycleService {
       this.disconnectTracker.clearDisconnectFlag(params.driverId);
       this.tripParticipants.setDriver(params.tripId, params.driverId);
 
+      this.statusRegistry.recordBroadcast(params.tripId, params.status);
       this.tripEventEmitter.emitToTripRoom(
         io,
         params.tripId,
@@ -350,17 +399,24 @@ export class TripLifecycleService {
     }
 
     try {
-      if (
-        await this.isStatusAlreadyApplied(params.tripId, TRIP_STATUS.ACCEPTED)
-      ) {
+      // R6: the trip's own driver decides who a repeat accept belongs to, so
+      // a losing driver is never told ok. The app waits ~8 s in total, hence
+      // the short lookup.
+      const snapshot = await this.backendApi.fetchTripSnapshot(params.tripId, {
+        timeoutMs: ACCEPT_LOOKUP_TIMEOUT_MS,
+      });
+      if (this.isAlreadyApplied(snapshot.status, TRIP_STATUS.ACCEPTED)) {
         this.logger.log(
           `[${params.context}] TRIP_ACCEPTED ignored trip ${params.tripId} — already accepted`,
         );
-        const winner = this.acceptanceCache.get(params.tripId);
-        if (winner && String(winner.driverId) !== String(params.driverId)) {
+        const winner =
+          snapshot.driverId ??
+          this.acceptanceCache.get(params.tripId)?.driverId;
+        if (winner && String(winner) !== String(params.driverId)) {
           return {
             ok: false,
             message: 'Trip already accepted by another driver',
+            code: 'TRIP_TAKEN',
           };
         }
         this.acceptanceCache.set({
@@ -371,12 +427,17 @@ export class TripLifecycleService {
         return { ok: true, duplicate: true, tripId: params.tripId };
       }
 
-      const updated = await this.backendApi.updateTripStatus({
-        tripId: params.tripId,
-        status: TRIP_STATUS.ACCEPTED,
-        driverId: params.driverId,
-        vehicleNo: params.vehicleNo,
-      });
+      const updated = await this.holdingCallbacks(
+        params.tripId,
+        TRIP_STATUS.ACCEPTED,
+        () =>
+          this.backendApi.updateTripStatus({
+            tripId: params.tripId,
+            status: TRIP_STATUS.ACCEPTED,
+            driverId: params.driverId,
+            vehicleNo: params.vehicleNo,
+          }),
+      );
 
       if (!updated) {
         // Shown to the driver as is, so no server wording. Only say the trip
@@ -415,6 +476,7 @@ export class TripLifecycleService {
         vehicleNo: params.vehicleNo,
       });
 
+      this.statusRegistry.recordBroadcast(params.tripId, TRIP_STATUS.ACCEPTED);
       this.tripEventEmitter.emitToTripRoom(
         io,
         params.tripId,
@@ -465,23 +527,38 @@ export class TripLifecycleService {
     }
 
     try {
-      if (await this.isStatusAlreadyApplied(params.tripId, params.status)) {
+      const current = await this.backendApi.fetchTripStatus(params.tripId);
+      const endedBeforeCancel =
+        params.status === TRIP_STATUS.CANCELLED_BY_USER &&
+        current !== null &&
+        TERMINAL_TRIP_STATUSES.has(current);
+      if (endedBeforeCancel || this.isAlreadyApplied(current, params.status)) {
         this.logger.log(
-          `[${params.context}] ${params.event} ignored trip ${params.tripId} — status already >= ${params.status}`,
+          `[${params.context}] ${params.event} for trip ${params.tripId} — trip already ${describeStatus(current)}, nothing to do`,
         );
-        return { ok: true, duplicate: true, tripId: params.tripId };
+        return {
+          ok: true,
+          duplicate: true,
+          tripId: params.tripId,
+          status: current ?? undefined,
+        };
       }
 
       this.logger.log(
         `[${params.context}] PATCH status ${params.status} for trip ${params.tripId} user ${params.userId}`,
       );
 
-      const updated = await this.backendApi.updateTripStatus({
-        tripId: params.tripId,
-        status: params.status,
-        userId: params.userId,
-        reason: params.reason,
-      });
+      const updated = await this.holdingCallbacks(
+        params.tripId,
+        params.status,
+        () =>
+          this.backendApi.updateTripStatus({
+            tripId: params.tripId,
+            status: params.status,
+            userId: params.userId,
+            reason: params.reason,
+          }),
+      );
 
       if (!updated) {
         this.logger.warn(
@@ -491,6 +568,7 @@ export class TripLifecycleService {
       }
 
       this.tripParticipants.setUser(params.tripId, params.userId);
+      this.statusRegistry.recordBroadcast(params.tripId, params.status);
 
       const assigneeDriverId =
         this.tripParticipants.get(params.tripId)?.driverId ??

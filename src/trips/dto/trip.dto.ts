@@ -7,6 +7,15 @@ import {
   IsString,
   IsBoolean,
 } from 'class-validator';
+import { Transform } from 'class-transformer';
+
+/** PHP sometimes sends ids/status as numeric strings ("2040"); accept them. */
+const toNumber = ({ value }: { value: unknown }) =>
+  typeof value === 'string' &&
+  value.trim() !== '' &&
+  Number.isFinite(Number(value))
+    ? Number(value)
+    : value;
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class NotifyNewTripDto {
@@ -14,6 +23,7 @@ export class NotifyNewTripDto {
     description: 'Unique identifier of the trip to notify drivers about',
     example: 500,
   })
+  @Transform(toNumber)
   @IsNumber()
   @IsNotEmpty()
   tripId: number;
@@ -51,6 +61,7 @@ export class TripStatusUpdateDto {
     example: 2,
     enum: [1, 2, 3, 4, 5, 6, 7, 8],
   })
+  @Transform(toNumber)
   @IsNumber()
   @IsNotEmpty()
   status: number;
@@ -59,6 +70,7 @@ export class TripStatusUpdateDto {
     description: 'Unique identifier of the trip',
     example: 500,
   })
+  @Transform(toNumber)
   @IsNumber()
   @IsNotEmpty()
   tripId: number;

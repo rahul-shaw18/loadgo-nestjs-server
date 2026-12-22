@@ -11,6 +11,7 @@ describe('notify-new-trip with queueIfNotReady', () => {
       mock({
         dispatchTripToDriver: jest.fn().mockResolvedValue('skipped'),
         getOffer: () => null,
+        markPushedByPhp: jest.fn(),
       }),
       mock({ getDriverSocketId: () => (ready ? 'socket' : undefined) }),
       mock({}),
@@ -21,6 +22,7 @@ describe('notify-new-trip with queueIfNotReady', () => {
       mock({}),
       mock({}),
       mock({ server: {} }),
+      mock({ reset: jest.fn() }),
     );
     const res = { json: jest.fn() } as unknown as Response;
     controller.notifyNewTrip({ tripId: 7, drivers: [5], queueIfNotReady }, res);
