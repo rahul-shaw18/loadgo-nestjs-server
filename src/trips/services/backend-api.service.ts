@@ -3,6 +3,8 @@ import {
   BACKEND_BASE_URL,
   BACKEND_ENDPOINTS,
   BACKEND_SERVICE_TOKEN,
+  BACKEND_READ_TIMEOUT_MS,
+  BACKEND_WRITE_TIMEOUT_MS,
   TRIP_LOOKUP_CACHE_TTL_MS,
   TRIP_STATUS,
 } from '../../config/app.config';
@@ -10,9 +12,23 @@ import { normalizeTripId, TripId, tripIdKey } from '../utils/trip-id.util';
 import {
   extractActiveTripId as parseActiveTripId,
   extractTripFare,
+  extractTripRecord,
   extractTripStatus,
   parseTripStatus,
+  readTripDriverId,
 } from '../utils/trip-record.util';
+
+export interface TripSnapshot {
+  status: number | null;
+  driverId: string | null;
+  fare: number | string | null;
+}
+
+/** getLiveTripData.php reads ?tripId=; `id` is kept for older PHP. */
+export function tripLookupQuery(tripId: TripId): string {
+  const id = encodeURIComponent(String(tripId));
+  return `tripId=${id}&id=${id}`;
+}
 
 export interface DriverLocationPayload {
   tripId: TripId;
@@ -35,6 +51,53 @@ export interface UpdateTripStatusParams {
   usersRating?: number;
   lat?: string;
   lng?: string;
+  otp?: string;
+}
+
+/** Why the PHP backend refused a status update (all fields optional, validated). */
+export interface BackendRejection {
+  httpStatus?: number;
+  errorCode?: string;
+  message?: string;
+  distanceMeters?: number;
+  maxDistanceMeters?: number;
+}
+
+export interface UpdateTripStatusResult {
+  ok: boolean;
+  rejection?: BackendRejection;
+}
+
+/**
+ * Picks the refusal details out of a PHP error body. Only well-typed values are
+ * kept (a string code and message, numeric distances); anything else, such as an
+ * HTML error page, gives an empty result. PHP errors look like
+ * {status:'error', code, errorCode, message, distanceMeters, maxDistanceMeters}.
+ */
+export function extractBackendRejection(
+  data: unknown,
+  httpStatus?: number,
+): BackendRejection {
+  const out: BackendRejection = {};
+  if (httpStatus !== undefined) out.httpStatus = httpStatus;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return out;
+  const record = data as Record<string, unknown>;
+  if (
+    typeof record.errorCode === 'string' &&
+    /^[A-Z][A-Z0-9_]{1,63}$/.test(record.errorCode)
+  ) {
+    out.errorCode = record.errorCode;
+  }
+  if (typeof record.message === 'string' && record.message.trim() !== '') {
+    out.message = record.message.slice(0, 300);
+  }
+  for (const key of ['distanceMeters', 'maxDistanceMeters'] as const) {
+    const value = record[key];
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+      out[key] = value;
+    }
+  }
+  return out;
 }
 
 const STATUS_LABELS: Record<number, string> = {
@@ -70,7 +133,9 @@ export class BackendApiService {
   invalidateTripCache(tripId: TripId): void {
     this.tripStatusCache.delete(tripIdKey(tripId));
     this.participantLookupCache.clear();
-    this.logger.debug(`Invalidated trip lookup cache for trip ${tripIdKey(tripId)}`);
+    this.logger.debug(
+      `Invalidated trip lookup cache for trip ${tripIdKey(tripId)}`,
+    );
   }
 
   private readCache<T>(
@@ -111,10 +176,25 @@ export class BackendApiService {
   private async request<T>(
     path: string,
     init: RequestInit,
-  ): Promise<{ ok: boolean; data?: T; status?: number; rawBody?: string }> {
+    timeoutOverrideMs?: number,
+  ): Promise<{
+    ok: boolean;
+    data?: T;
+    status?: number;
+    rawBody?: string;
+    /** true when no HTTP answer came back (timeout or network error) */
+    noResponse?: boolean;
+  }> {
+    // R12: without a timeout a hung PHP call held the trip lock for minutes.
+    const timeoutMs =
+      timeoutOverrideMs ??
+      ((init.method ?? 'GET').toUpperCase() === 'GET'
+        ? BACKEND_READ_TIMEOUT_MS
+        : BACKEND_WRITE_TIMEOUT_MS);
     try {
       const res = await fetch(`${BACKEND_BASE_URL}${path}`, {
         ...init,
+        signal: AbortSignal.timeout(timeoutMs),
         headers: {
           ...this.buildHeaders(),
           ...(init.headers as Record<string, string> | undefined),
@@ -139,7 +219,12 @@ export class BackendApiService {
         this.logger.warn(
           `${path} returned HTTP ${res.status}: ${responseText || '(empty)'}`,
         );
-        return { ok: false, status: res.status, data: parsed, rawBody: responseText };
+        return {
+          ok: false,
+          status: res.status,
+          data: parsed,
+          rawBody: responseText,
+        };
       }
 
       if (!responseText) {
@@ -153,8 +238,12 @@ export class BackendApiService {
 
       return { ok: true, data: parsed, rawBody: responseText };
     } catch (err) {
-      this.logger.error(`${path} request failed: ${(err as Error).message}`);
-      return { ok: false };
+      const name = (err as Error).name;
+      const timedOut = name === 'TimeoutError' || name === 'AbortError';
+      this.logger.error(
+        `${path} request failed${timedOut ? ` (timeout ${timeoutMs} ms)` : ''}: ${(err as Error).message}`,
+      );
+      return { ok: false, noResponse: true };
     }
   }
 
@@ -180,6 +269,13 @@ export class BackendApiService {
   }
 
   async updateTripStatus(params: UpdateTripStatusParams): Promise<boolean> {
+    return (await this.updateTripStatusDetailed(params)).ok;
+  }
+
+  /** Same as updateTripStatus, plus the PHP refusal details when it says no. */
+  async updateTripStatusDetailed(
+    params: UpdateTripStatusParams,
+  ): Promise<UpdateTripStatusResult> {
     const {
       tripId,
       status,
@@ -191,6 +287,7 @@ export class BackendApiService {
       usersRating,
       lat,
       lng,
+      otp,
     } = params;
     const statusLabel = STATUS_LABELS[status] ?? `STATUS_${status}`;
 
@@ -201,7 +298,7 @@ export class BackendApiService {
       this.logger.warn(
         `[backend] updateTripStatus(${statusLabel}) missing lat/lng for trip ${tripId}`,
       );
-      return false;
+      return { ok: false };
     }
 
     let body: Record<string, unknown>;
@@ -213,6 +310,7 @@ export class BackendApiService {
         lat,
         lng,
       };
+      if (otp !== undefined) body.otp = otp;
     } else {
       body = {
         id: tripId,
@@ -241,7 +339,18 @@ export class BackendApiService {
         `[backend] updateTripStatus(${statusLabel}) failed for trip ${tripId} — ` +
           `request=${requestBody} response=${result.rawBody ?? JSON.stringify(result.data ?? null)}`,
       );
-      return false;
+      if (result.noResponse) {
+        // PHP may still have committed (it notifies Nest and commits after we
+        // gave up). Read the trip back before reporting failure, so a driver
+        // PHP has assigned is not told the accept failed.
+        return {
+          ok: await this.verifyStatusApplied(tripId, status, driverId),
+        };
+      }
+      return {
+        ok: false,
+        rejection: extractBackendRejection(result.data, result.status),
+      };
     }
 
     const success = result.data ? this.isSuccessResponse(result.data) : true;
@@ -257,7 +366,27 @@ export class BackendApiService {
       this.invalidateTripCache(tripId);
     }
 
-    return success;
+    return success
+      ? { ok: true }
+      : { ok: false, rejection: extractBackendRejection(result.data) };
+  }
+
+  private async verifyStatusApplied(
+    tripId: TripId,
+    status: number,
+    driverId?: string | number,
+  ): Promise<boolean> {
+    this.invalidateTripCache(tripId);
+    const snapshot = await this.fetchTripSnapshot(tripId);
+    const applied =
+      snapshot.status === status &&
+      (driverId === undefined ||
+        snapshot.driverId === null ||
+        snapshot.driverId === String(driverId));
+    this.logger.warn(
+      `[backend] No answer to PATCH status ${status} for trip ${tripId}; read back status ${snapshot.status ?? 'unknown'} driver ${snapshot.driverId ?? 'unknown'} → ${applied ? 'treating as applied' : 'treating as failed'}`,
+    );
+    return applied;
   }
 
   async confirmTripAcceptance(
@@ -323,10 +452,8 @@ export class BackendApiService {
     const activeTripId = parseActiveTripId(result.data, query);
     this.writeCache(this.participantLookupCache, cacheKey, activeTripId);
     if (activeTripId) {
-      const trips = Array.isArray(
-        (result.data as Record<string, unknown>).data,
-      )
-        ? (result.data as Record<string, unknown>).data
+      const trips = Array.isArray(result.data.data)
+        ? result.data.data
         : [result.data];
       const matched = (trips as LiveTripRecord[]).find((trip) => {
         const tripId =
@@ -360,6 +487,41 @@ export class BackendApiService {
     return this.fetchActiveTrip({ userId });
   }
 
+  /**
+   * Asks PHP to send one high-priority INCOMING_TRIP data push to an online
+   * driver whose socket is not connected. Fire-and-forget: a failure only
+   * means the driver gets the offer when the socket comes back.
+   */
+  async sendTripOfferPush(params: {
+    driverId: string | number;
+    tripId: TripId;
+    screenTimeout: number;
+    offerExpiresAt: number;
+    serverNow: number;
+  }): Promise<boolean> {
+    const result = await this.request<{ sent?: boolean; reason?: string }>(
+      BACKEND_ENDPOINTS.SEND_TRIP_OFFER_PUSH,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          ...params,
+          driverId: Number(params.driverId),
+          tripId: Number(params.tripId),
+        }),
+      },
+    );
+    this.logger.log(
+      `[offer-push] driver ${params.driverId} trip ${tripIdKey(params.tripId)} -> ${
+        result.ok
+          ? result.data?.sent
+            ? 'sent'
+            : `not sent (${result.data?.reason ?? 'unknown'})`
+          : `failed HTTP ${result.status ?? 'none'}`
+      }`,
+    );
+    return Boolean(result.ok && result.data?.sent);
+  }
+
   async fetchTripStatus(tripId: TripId): Promise<number | null> {
     const cacheKey = tripIdKey(tripId);
     const cached = this.readCache(this.tripStatusCache, cacheKey);
@@ -367,7 +529,7 @@ export class BackendApiService {
       return cached;
     }
 
-    const param = `id=${encodeURIComponent(String(tripId))}`;
+    const param = tripLookupQuery(tripId);
 
     const result = await this.request<Record<string, unknown>>(
       `${BACKEND_ENDPOINTS.GET_LIVE_TRIP}?${param}`,
@@ -392,28 +554,31 @@ export class BackendApiService {
     return status;
   }
 
-  async fetchTripOfferSnapshot(tripId: TripId): Promise<{
-    status: number | null;
-    fare: number | string | null;
-  }> {
-    // Bypass status cache so fare updates are visible immediately.
+  /** Uncached read of one trip: status, assigned driver and fare. */
+  async fetchTripSnapshot(
+    tripId: TripId,
+    options?: { timeoutMs?: number },
+  ): Promise<TripSnapshot> {
     this.tripStatusCache.delete(tripIdKey(tripId));
 
-    const param = `id=${encodeURIComponent(String(tripId))}`;
+    const param = tripLookupQuery(tripId);
     const result = await this.request<Record<string, unknown>>(
       `${BACKEND_ENDPOINTS.GET_LIVE_TRIP}?${param}`,
       { method: 'GET' },
+      options?.timeoutMs,
     );
 
     if (!result.ok || !result.data) {
       this.logger.debug(
-        `[backend] getLiveTripData (${param}) — no response for fare update check`,
+        `[backend] getLiveTripData (${param}) — no response for snapshot`,
       );
-      return { status: null, fare: null };
+      return { status: null, driverId: null, fare: null };
     }
 
     const status = extractTripStatus(result.data, tripId);
     const fare = extractTripFare(result.data, tripId);
+    const record = extractTripRecord(result.data, tripId);
+    const driverId = record ? readTripDriverId(record) : null;
 
     if (status !== null) {
       this.writeCache(this.tripStatusCache, tripIdKey(tripId), status);
@@ -421,9 +586,19 @@ export class BackendApiService {
 
     this.logger.log(
       `[backend] getLiveTripData (${param}) → status ${status ?? 'unknown'}` +
+        (driverId ? `, driver ${driverId}` : '') +
         (fare !== null ? `, fare ${fare}` : ''),
     );
 
+    return { status, driverId, fare };
+  }
+
+  async fetchTripOfferSnapshot(tripId: TripId): Promise<{
+    status: number | null;
+    fare: number | string | null;
+  }> {
+    // Bypass status cache so fare updates are visible immediately.
+    const { status, fare } = await this.fetchTripSnapshot(tripId);
     return { status, fare };
   }
 }

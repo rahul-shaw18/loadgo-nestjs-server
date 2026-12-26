@@ -4,6 +4,7 @@ export const EVENTS = {
   // ─── Driver ↔ Server (socket) ───────────────────────────────────────────────
   REGISTER_DRIVER: 'REGISTER_DRIVER',
   DRIVER_LOCATION: 'DRIVER_LOCATION',
+  DRIVER_OFFLINE: 'DRIVER_OFFLINE',
 
   // ─── Server → Driver (socket) ──────────────────────────────────────────────
   INCOMING_TRIP: 'INCOMING_TRIP',
@@ -23,6 +24,10 @@ export const EVENTS = {
   TRIP_CANCELLED_BY_USER: 'TRIP_CANCELLED_BY_USER',
   TRIP_CANCELLED_BY_DRIVER: 'TRIP_CANCELLED_BY_DRIVER',
   TRIP_STATUS: 'TRIP_STATUS',
+
+  // ─── Arrival milestones (trip room: customer + assigned driver) ─────────────
+  DRIVER_ARRIVED_PICKUP: 'DRIVER_ARRIVED_PICKUP',
+  DRIVER_ARRIVED_DROP: 'DRIVER_ARRIVED_DROP',
 
   // ─── Sub-events for cancellation context ────────────────────────────────────
   TRIP_ACCEPTED_BY_OTHER_DRIVER: 'TRIP_ACCEPTED_BY_OTHER_DRIVER',

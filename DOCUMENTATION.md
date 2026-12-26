@@ -737,6 +737,23 @@ sequenceDiagram
 
 ---
 
+#### `POST /driver-arrived`
+
+Called by PHP (`patchTripArrival.php`) after the first "Arrived at pickup / drop".
+Trip status does not change.
+
+- Body: `tripId` (number) and `milestone` (`arrived_pickup` | `arrived_drop`) are
+  required; `userId`, `driverId`, `stage`, `arrivedAt(Ms)`, `statusTimestampsMs`,
+  `waitingConfig`, `waiting`, `server_now(_ms)` are passed through to the apps.
+- Emits `DRIVER_ARRIVED_PICKUP` / `DRIVER_ARRIVED_DROP` (same body) to the trip
+  room: the customer and the assigned driver. Offline apps refetch the trip.
+- Answers `200 { "ok": true }`.
+- `X-LoadGo-Secret` is compared with `NEST_SHARED_SECRET`. `REST_AUTH_MODE` =
+  `off` | `log` (default when the secret is set; nothing refused) | `enforce` (403).
+
+Smoke test against a test server:
+`SOCKET_URL=https://socket-test.loadgo.in node scripts/smoke-driver-arrived.mjs`
+
 #### `POST /trip-status-update`
 
 | Property   | Value                                                                                    |
@@ -1205,7 +1222,7 @@ All REST payloads are validated using `class-validator` decorators via NestJS's 
 | Fetch searching trips | GET    | `{BACKEND_BASE_URL}searching-trips`          | On REGISTER_DRIVER (no active trip) | `Array<{ id: number }>`                  |
 | Accept trip           | POST   | `{BACKEND_BASE_URL}accept-trip`              | On ACCEPT_OFFER                     | `{ success: boolean, message?: string }` |
 
-> **Note:** All external calls use the native `fetch` API. The base URL defaults to `https://loadgo.in/loadgotest/` and can be overridden via the `BACKEND_URL` environment variable.
+> **Note:** All external calls use the native `fetch` API. The base URL is chosen from the git branch at startup (`main` => `https://loadgo.in/loadgo/`, otherwise `https://loadgo.in/loadgotest/`) and can be overridden via `PHP_API_BASE_URL` or `APP_ENV`. See `docs/CI_CD.md`.
 
 ---
 
@@ -1213,7 +1230,7 @@ All REST payloads are validated using `class-validator` decorators via NestJS's 
 
 | Constant              | Value                                                          | File                | Purpose                                      |
 | --------------------- | -------------------------------------------------------------- | ------------------- | -------------------------------------------- |
-| `BACKEND_BASE_URL`    | `process.env.BACKEND_URL \|\| "https://loadgo.in/loadgotest/"` | `app.config.ts`     | Main backend API base                        |
+| `BACKEND_BASE_URL`    | `resolveBackendEnv()` (branch-driven, see `environment.ts`) | `app.config.ts`     | Main backend API base                        |
 | `SCREEN_TIMER_MS`     | `30,000` (30s)                                                 | `app.config.ts`     | How long a trip is shown on driver screen    |
 | `BACKGROUND_TIMER_MS` | `300,000` (5min)                                               | `app.config.ts`     | Total lifetime of a trip in a driver's queue |
 | `ROTATION_GAP_MS`     | `3,000` (3s)                                                   | `app.config.ts`     | Pause between trip rotations                 |

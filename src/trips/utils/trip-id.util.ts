@@ -12,7 +12,11 @@ export function normalizeTripId(id: unknown): TripId | null {
     }
 
     const asNumber = Number(trimmed);
-    if (Number.isFinite(asNumber) && asNumber > 0 && String(asNumber) === trimmed) {
+    if (
+      Number.isFinite(asNumber) &&
+      asNumber > 0 &&
+      String(asNumber) === trimmed
+    ) {
       return asNumber;
     }
 
@@ -32,4 +36,14 @@ export function tripIdKey(id: TripId): string {
 
 export function tripIdsEqual(a: TripId, b: TripId): boolean {
   return tripIdKey(a) === tripIdKey(b);
+}
+
+/** The start OTP as a trimmed string, or undefined when the app sent none. */
+export function normalizeStartOtp(value: unknown): string | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    value = String(value);
+  }
+  if (typeof value !== 'string') return undefined;
+  const otp = value.trim();
+  return /^[0-9]{3,8}$/.test(otp) ? otp : undefined;
 }

@@ -37,7 +37,8 @@ export class TripParticipantsService {
         participants.driverId !== undefined &&
         String(participants.driverId) === id
       ) {
-        const { driverId: _, ...rest } = participants;
+        const rest = { ...participants };
+        delete rest.driverId;
         if (rest.userId === undefined) {
           this.participantsByTrip.delete(tripKey);
         } else {
@@ -54,7 +55,8 @@ export class TripParticipantsService {
         participants.userId !== undefined &&
         String(participants.userId) === id
       ) {
-        const { userId: _, ...rest } = participants;
+        const rest = { ...participants };
+        delete rest.userId;
         if (rest.driverId === undefined) {
           this.participantsByTrip.delete(tripKey);
         } else {

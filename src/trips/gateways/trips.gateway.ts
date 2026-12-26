@@ -28,22 +28,63 @@ import { PendingTerminalService } from '../services/pending-terminal.service';
 import { TripAcceptanceCacheService } from '../services/trip-acceptance-cache.service';
 import { TripRequestTimeoutService } from '../services/trip-request-timeout.service';
 import { EVENTS } from '../../config/events.constant';
+import { SocketIdentityService } from '../auth/socket-identity.service';
+import { socketAuthConfig } from '../auth/auth.config';
 import {
   LOCATION_UPDATE_THROTTLE_MS,
+  LOCATION_PERSIST_INTERVAL_MS,
   SOCKET_PING_INTERVAL_MS,
   SOCKET_PING_TIMEOUT_MS,
   TRIP_STATUS,
+  REOFFER_STATUS_LOOKUPS,
+  REOFFER_LOOKUP_RETRY_MS,
+  REOFFER_RETRY_MS,
+  REOFFER_MAX_ATTEMPTS,
 } from '../../config/app.config';
-import { normalizeTripId, TripId, tripIdKey, tripIdsEqual } from '../utils/trip-id.util';
+import {
+  normalizeStartOtp,
+  normalizeTripId,
+  TripId,
+  tripIdKey,
+  tripIdsEqual,
+} from '../utils/trip-id.util';
 import {
   DriverCoordinatePayload,
   DriverCoordinates,
   resolveDriverCoordinates,
 } from '../utils/coordinates.util';
-import {
-  TripCompletedSocketDto,
-  TripStartedSocketDto,
-} from '../dto/trip.dto';
+import { TripCompletedSocketDto, TripStartedSocketDto } from '../dto/trip.dto';
+
+const MAX_SHARED_ETA_SECONDS = 6 * 60 * 60;
+const MAX_SHARED_REMAINING_METERS = 500 * 1000;
+const MAX_SHARED_ETA_AGE_MS = 2 * 60 * 1000;
+function sharedEtaFields(payload: {
+  etaSeconds?: unknown;
+  remainingMeters?: unknown;
+  etaAgeMs?: unknown;
+}): { etaSeconds?: number; remainingMeters?: number; etaAgeMs?: number } {
+  const eta = Number(payload?.etaSeconds);
+  const meters = Number(payload?.remainingMeters);
+  const age = Number(payload?.etaAgeMs);
+  if (
+    !Number.isFinite(eta) ||
+    eta < 0 ||
+    eta > MAX_SHARED_ETA_SECONDS ||
+    !Number.isFinite(meters) ||
+    meters < 0 ||
+    meters > MAX_SHARED_REMAINING_METERS ||
+    !Number.isFinite(age) ||
+    age < 0 ||
+    age > MAX_SHARED_ETA_AGE_MS
+  ) {
+    return {};
+  }
+  return {
+    etaSeconds: Math.round(eta),
+    remainingMeters: Math.round(meters),
+    etaAgeMs: Math.round(age),
+  };
+}
 
 @WebSocketGateway({
   cors: { origin: '*' },
@@ -60,6 +101,7 @@ export class TripsGateway
 
   // Throttle high-frequency GPS updates per driver
   private lastLocationUpdateAt = new Map<string, number>();
+  private lastLocationPersistAt = new Map<string, number>();
 
   private readonly driverRegisterChains = new Map<string, Promise<void>>();
 
@@ -80,16 +122,17 @@ export class TripsGateway
     private readonly pendingTerminal: PendingTerminalService,
     private readonly acceptanceCache: TripAcceptanceCacheService,
     private readonly tripRequestTimeout: TripRequestTimeoutService,
+    private readonly socketIdentity: SocketIdentityService,
   ) {}
 
-  afterInit(server: Server) {
+  afterInit() {
     this.logger.log('WebSocket Gateway initialized');
     this.rejectionCooldown.setExpireHandler((driverId, tripId) =>
       this.handleRejectionCooldownExpired(driverId, tripId),
     );
   }
 
-  handleConnection(client: Socket, ...args: any[]) {
+  handleConnection(client: Socket) {
     this.logger.log(`New socket connection: ${client.id}`);
   }
 
@@ -137,7 +180,8 @@ export class TripsGateway
     driverId: string,
     fn: () => Promise<T>,
   ): Promise<T> {
-    const previous = this.driverRegisterChains.get(driverId) ?? Promise.resolve();
+    const previous =
+      this.driverRegisterChains.get(driverId) ?? Promise.resolve();
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -171,6 +215,9 @@ export class TripsGateway
       if (this.pendingTerminal.isBlocked(entityId, normalizedProvided)) {
         return null;
       }
+      if (!this.isClaimedTripConsistent(entityId, normalizedProvided)) {
+        return null;
+      }
       return normalizedProvided;
     }
 
@@ -183,6 +230,33 @@ export class TripsGateway
     }
 
     return restored;
+  }
+
+  /**
+   * R2: REGISTER_* trusted the tripId the client sent and joined its room.
+   * If Nest already knows the trip's driver and user and the caller is
+   * neither, log it; with SOCKET_AUTH_MODE=enforce, do not join.
+   */
+  private isClaimedTripConsistent(
+    entityId: string | number,
+    tripId: TripId,
+  ): boolean {
+    const participants = this.tripParticipants.get(tripId);
+    if (!participants || (!participants.driverId && !participants.userId)) {
+      return true;
+    }
+    const id = String(entityId);
+    if (
+      String(participants.driverId ?? '') === id ||
+      String(participants.userId ?? '') === id
+    ) {
+      return true;
+    }
+    const enforce = socketAuthConfig().mode === 'enforce';
+    this.logger.warn(
+      `[rejoin-check:${enforce ? 'enforce' : 'log'}] ${id} claimed trip ${tripIdKey(tripId)} owned by driver ${participants.driverId ?? '?'} / user ${participants.userId ?? '?'}`,
+    );
+    return !enforce;
   }
 
   private clearDriverTripAssociation(
@@ -216,9 +290,7 @@ export class TripsGateway
   }
 
   private emitDriverConnectionEvent(
-    event:
-      | typeof EVENTS.DRIVER_DISCONNECTED
-      | typeof EVENTS.DRIVER_RECONNECTED,
+    event: typeof EVENTS.DRIVER_DISCONNECTED,
     tripId: TripId,
     driverId: string | number,
   ): void {
@@ -255,21 +327,57 @@ export class TripsGateway
   private async handleRejectionCooldownExpired(
     driverId: string,
     tripId: TripId,
+    attempt = 1,
   ): Promise<void> {
-    const status = await this.backendApi.fetchTripStatus(tripId);
+    // One failed or slow PHP lookup used to drop the re-offer for good (QA
+    // trip 1462). Retry the lookup; if it is still unknown, re-queue anyway:
+    // validateTripForOffer checks the trip again before anything is sent.
+    let status: number | null = null;
+    for (let lookup = 1; lookup <= REOFFER_STATUS_LOOKUPS; lookup += 1) {
+      status = await this.backendApi.fetchTripStatus(tripId);
+      if (status !== null) {
+        break;
+      }
+      if (lookup < REOFFER_STATUS_LOOKUPS) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, REOFFER_LOOKUP_RETRY_MS),
+        );
+      }
+    }
 
-    if (status !== TRIP_STATUS.REQUESTED) {
+    if (status !== null && status !== TRIP_STATUS.REQUESTED) {
       this.logger.log(
-        `[rejection-cooldown] Trip ${tripIdKey(tripId)} status is ${status ?? 'unknown'} — not re-adding for driver ${driverId}`,
+        `[rejection-cooldown] Trip ${tripIdKey(tripId)} status is ${status} — not re-adding for driver ${driverId}`,
       );
       return;
     }
 
     if (!this.driverState.canReceiveOffers(driverId)) {
-      this.logger.log(
-        `[rejection-cooldown] Driver ${driverId} cannot receive offers — skipping re-add for trip ${tripIdKey(tripId)}`,
-      );
+      // The driver may be mid-reconnect or finishing another offer; look again
+      // shortly instead of dropping the trip for this driver.
+      if (attempt < REOFFER_MAX_ATTEMPTS) {
+        this.logger.log(
+          `[rejection-cooldown] Driver ${driverId} cannot receive offers yet — retrying trip ${tripIdKey(tripId)} in ${REOFFER_RETRY_MS / 1000}s (attempt ${attempt})`,
+        );
+        setTimeout(() => {
+          void this.handleRejectionCooldownExpired(
+            driverId,
+            tripId,
+            attempt + 1,
+          );
+        }, REOFFER_RETRY_MS);
+      } else {
+        this.logger.log(
+          `[rejection-cooldown] Driver ${driverId} cannot receive offers — giving up on trip ${tripIdKey(tripId)} after ${attempt} attempts`,
+        );
+      }
       return;
+    }
+
+    if (status === null) {
+      this.logger.warn(
+        `[rejection-cooldown] Trip ${tripIdKey(tripId)} status unknown after ${REOFFER_STATUS_LOOKUPS} lookups — re-queueing for driver ${driverId}; offer-time validation decides`,
+      );
     }
 
     const result = this.driverQueue.upsertTripToDriver(driverId, tripId);
@@ -315,9 +423,7 @@ export class TripsGateway
       );
       client.emit(EVENTS.DRIVER_LOCATION_UPDATE, lastLocation);
     } else {
-      this.logger.log(
-        `[rejoin-sync] No cached location for trip ${tripId}`,
-      );
+      this.logger.log(`[rejoin-sync] No cached location for trip ${tripId}`);
     }
   }
 
@@ -437,6 +543,9 @@ export class TripsGateway
       heading?: number;
       speed?: number;
       timestamp?: number;
+      etaSeconds?: number;
+      remainingMeters?: number;
+      etaAgeMs?: number;
     },
   ): { ok: boolean; message?: string } {
     const driverId = this.resolveDriverId(client);
@@ -485,9 +594,14 @@ export class TripsGateway
       driverId,
       latitude,
       longitude,
-      ...(payload.heading !== undefined && { heading: Number(payload.heading) }),
+      ...(payload.heading !== undefined && {
+        heading: Number(payload.heading),
+      }),
       ...(payload.speed !== undefined && { speed: Number(payload.speed) }),
       timestamp: payload.timestamp ?? now,
+      // F7 shared ETA: the driver's own ETA, passed through so the customer
+      // shows the same numbers. Dropped if it is not a sane number.
+      ...sharedEtaFields(payload),
     };
 
     this.logger.log(
@@ -502,8 +616,50 @@ export class TripsGateway
       { driverId },
     );
     this.locationCache.set(tripId, update);
-    this.backendApi.persistDriverLocation(update);
+    // R20: broadcast every update, but write to PHP at most every few seconds
+    // (was one PATCH per driver per second).
+    const lastPersistAt = this.lastLocationPersistAt.get(driverId) ?? 0;
+    if (now - lastPersistAt >= LOCATION_PERSIST_INTERVAL_MS) {
+      this.lastLocationPersistAt.set(driverId, now);
+      this.backendApi.persistDriverLocation(update);
+    }
 
+    return { ok: true };
+  }
+
+  /**
+   * The driver app emits DRIVER_OFFLINE when the driver switches offline, then
+   * closes the socket. It used to be ignored: the disconnect looked like a
+   * network drop, the driver sat in 'reconnecting' for the 30 s grace and kept
+   * its queue, so stale offers came back the next time it went online.
+   */
+  @SubscribeMessage(EVENTS.DRIVER_OFFLINE)
+  handleDriverOffline(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: { driverId?: string | number },
+  ): SocketAck {
+    const driverId = this.resolveDriverId(client, payload?.driverId);
+    if (!driverId) {
+      return { ok: false, message: 'Driver not registered' };
+    }
+
+    if (this.driverState.isOnTrip(driverId)) {
+      this.logger.warn(
+        `[offline] Driver ${driverId} went offline during trip ${this.driverState.getActiveTripId(driverId)} — keeping trip state`,
+      );
+      return { ok: true };
+    }
+
+    this.offerManager.clearOffer(driverId);
+    this.driverQueue.clearDriverQueue(driverId, 'Driver went offline');
+    this.disconnectGrace.cancelDriverCleanup(driverId);
+    this.driverState.setOffline(driverId);
+    // Forget this socket so the disconnect that follows is not treated as a drop.
+    this.connectionManager.removeDriverBySocketId(client.id);
+    this.offerManager.clearSocketOfferTracking(client.id);
+    this.logger.log(
+      `[offline] Driver ${driverId} went offline (socket ${client.id})`,
+    );
     return { ok: true };
   }
 
@@ -524,6 +680,9 @@ export class TripsGateway
     if (!driverId) {
       this.logger.warn('REGISTER_DRIVER called without driverId');
       return { ok: false, message: 'Driver not registered' };
+    }
+    if (!this.socketIdentity.checkRegistration(client, 'driver', driverId)) {
+      return { ok: false, message: 'Not authorised' };
     }
 
     const skipRestore = skipTripRestore === true;
@@ -570,7 +729,11 @@ export class TripsGateway
       }
 
       this.connectionManager.addDriver(driverId, client.id);
-      this.connectionManager.joinDriverPersonalRoom(this.server, driverId, client);
+      this.connectionManager.joinDriverPersonalRoom(
+        this.server,
+        driverId,
+        client,
+      );
       this.disconnectGrace.cancelDriverCleanup(driverId);
 
       if (this.driverState.isReconnecting(driverId)) {
@@ -607,7 +770,9 @@ export class TripsGateway
         }
       } else {
         this.clearDriverTripAssociation(driverId, previousTripId);
-        this.logger.log(`[rejoin] Driver ${driverId} registered (no active trip)`);
+        this.logger.log(
+          `[rejoin] Driver ${driverId} registered (no active trip)`,
+        );
       }
 
       this.socketRegistration.recordDriverRegister(
@@ -650,6 +815,9 @@ export class TripsGateway
     if (!userId) {
       this.logger.warn('REGISTER_USER called without userId');
       return { ok: false, message: 'User not registered' };
+    }
+    if (!this.socketIdentity.checkRegistration(client, 'user', userId)) {
+      return { ok: false, message: 'Not authorised' };
     }
 
     const skipRestore = skipTripRestore === true;
@@ -705,12 +873,16 @@ export class TripsGateway
       vehicleNo?: string;
     },
   ): Promise<SocketAck> {
-    this.logger.log(`Received ${EVENTS.TRIP_ACCEPTED} from socket ${client.id} with payload: ${JSON.stringify(payload)}`);
+    this.logger.log(
+      `Received ${EVENTS.TRIP_ACCEPTED} from socket ${client.id} with payload: ${JSON.stringify(payload)}`,
+    );
     const normalizedTripId = normalizeTripId(payload?.tripId);
     const driverId = this.resolveDriverId(client, payload?.driverId);
 
     if (!driverId) {
-      this.logger.warn('TRIP_ACCEPTED from unregistered or mismatched driver socket');
+      this.logger.warn(
+        'TRIP_ACCEPTED from unregistered or mismatched driver socket',
+      );
       return { ok: false, message: 'Driver not registered' };
     }
 
@@ -730,6 +902,14 @@ export class TripsGateway
     if (!result.valid) {
       this.offerManager.clearOffer(driverId);
       this.offerManager.offerNextTrip(this.server, driverId);
+      // A tap that lands just after someone else won has no offer left.
+      const winner = this.acceptanceCache.get(normalizedTripId);
+      if (winner && String(winner.driverId) !== String(driverId)) {
+        return {
+          ok: false,
+          message: 'Trip already accepted by another driver',
+        };
+      }
       return { ok: false, message: 'No valid offer for this trip' };
     }
 
@@ -767,6 +947,8 @@ export class TripsGateway
         }
         return acceptResult;
       }
+
+      this.offerManager.confirmAccept(driverId, normalizedTripId);
 
       if (acceptResult.duplicate) {
         return acceptResult;
@@ -863,6 +1045,7 @@ export class TripsGateway
       vehicleNo,
       lat: coordinates.lat,
       lng: coordinates.lng,
+      otp: normalizeStartOtp(payload?.otp),
       broadcastPayload: {
         tripId,
         driverId,
@@ -1027,6 +1210,16 @@ export class TripsGateway
       this.logger.log(
         `[reject] Ignoring TRIP_REJECTED from driver ${driverId} for trip ${normalizedTripId} — trip already accepted / past offer stage`,
       );
+      return { ok: true, duplicate: true };
+    }
+
+    // Older apps still send offer_timeout after INCOMING_TRIP_EXPIRED; the
+    // server already started the cooldown at its own expiry, so a second
+    // record would double the wait (30 s -> 60 s).
+    if (
+      payload.reason === 'offer_timeout' &&
+      this.rejectionCooldown.isHidden(driverId, normalizedTripId)
+    ) {
       return { ok: true, duplicate: true };
     }
 

@@ -1,0 +1,75 @@
+name: Deploy (Oracle)
+
+# Push to staging -> test instance  https://socket-test.loadgo.in  (PHP API: loadgotest)
+# Push to main    -> live instance  https://socket.loadgo.in       (PHP API: loadgo)
+# The server-side script /opt/loadgo-nest/deploy.sh builds the commit on the VPS,
+# swaps the container, checks /health and rolls back to the previous image on failure.
+on:
+  push:
+    branches: [staging, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-oracle-${{ github.ref_name == 'main' && 'live' || 'test' }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npx jest --ci
+      - name: Build
+        run: npm run build
+
+  deploy:
+    needs: verify
+    if: github.ref_name == 'main' || github.ref_name == 'staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TARGET: ${{ github.ref_name == 'main' && 'live' || 'test' }}
+      SHA: ${{ github.sha }}
+    steps:
+      - name: Set up SSH
+        env:
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$ORACLE_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$ORACLE_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Deploy ${{ env.TARGET }}
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o ServerAliveInterval=30 "ubuntu@$ORACLE_HOST" "deploy $TARGET $SHA"
+
+      - name: Public health check
+        run: |
+          if [ "$TARGET" = live ]; then URL=https://socket.loadgo.in/health; else URL=https://socket-test.loadgo.in/health; fi
+          for i in $(seq 1 10); do
+            if curl -fsS -m 10 "$URL" | grep -q '"status":"ok"'; then echo "OK: $URL"; exit 0; fi
+            sleep 5
+          done
+          echo "Health check failed: $URL"; exit 1
+
+      - name: Remove key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
